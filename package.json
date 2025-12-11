@@ -1,0 +1,60 @@
+{
+  "name": "posthook",
+  "version": "0.1.0",
+  "description": "Posthook CLI (Beta) - Receive webhook deliveries in your local development environment",
+  "type": "module",
+  "bin": {
+    "posthook": "./dist/bin/posthook.js"
+  },
+  "main": "./dist/bin/posthook.js",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "start": "node dist/bin/posthook.js",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "prepublishOnly": "npm run build"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/posthook/cli.git"
+  },
+  "homepage": "https://posthook.io",
+  "bugs": {
+    "url": "https://github.com/posthook/cli/issues"
+  },
+  "dependencies": {
+    "chalk": "^5.3.0",
+    "commander": "^12.0.0",
+    "prompts": "^2.4.2",
+    "ws": "^8.16.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.10.0",
+    "@types/prompts": "^2.4.9",
+    "@types/ws": "^8.5.10",
+    "@vitest/coverage-v8": "^4.0.15",
+    "tsup": "^8.0.0",
+    "typescript": "^5.3.0",
+    "vitest": "^4.0.15"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "posthook",
+    "webhook",
+    "webhooks",
+    "cli",
+    "development",
+    "tunnel",
+    "localhost"
+  ],
+  "author": "Posthook <support@posthook.io>",
+  "license": "MIT"
+}
