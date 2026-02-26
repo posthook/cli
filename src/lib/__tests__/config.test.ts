@@ -134,4 +134,18 @@ describe('config', () => {
       expect(fs.unlinkSync).not.toHaveBeenCalled();
     });
   });
+
+  describe('resolveTomlFilename', () => {
+    it('returns posthook.toml when no env is provided', async () => {
+      const { resolveTomlFilename } = await import('../config.js');
+      expect(resolveTomlFilename()).toBe('posthook.toml');
+      expect(resolveTomlFilename(undefined)).toBe('posthook.toml');
+    });
+
+    it('returns posthook.<env>.toml when env is provided', async () => {
+      const { resolveTomlFilename } = await import('../config.js');
+      expect(resolveTomlFilename('dev')).toBe('posthook.dev.toml');
+      expect(resolveTomlFilename('staging')).toBe('posthook.staging.toml');
+    });
+  });
 });

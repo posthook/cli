@@ -85,6 +85,57 @@ describe('HttpForwarder', () => {
       expect(headers['X-Ph-Signature']).toBeUndefined();
     });
 
+    it('forwards Posthook-* headers when present', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        status: 200,
+      });
+
+      const { HttpForwarder } = await import('../forwarder.js');
+      const forwarder = new HttpForwarder('http://localhost:3000');
+      const hook = createHook({
+        forwardRequest: {
+          body: '{"test":true}',
+          signature: 'abc123',
+          posthookId: 'hook-456',
+          posthookTimestamp: '1706745600',
+          posthookSignature: 'v1=a1b2c3d4',
+        },
+      });
+
+      await forwarder.forward(hook);
+
+      const callArgs = mockFetch.mock.calls[0];
+      const headers = callArgs[1].headers;
+      expect(headers['Posthook-Id']).toBe('hook-456');
+      expect(headers['Posthook-Timestamp']).toBe('1706745600');
+      expect(headers['Posthook-Signature']).toBe('v1=a1b2c3d4');
+    });
+
+    it('omits Posthook-* headers when not provided', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        status: 200,
+      });
+
+      const { HttpForwarder } = await import('../forwarder.js');
+      const forwarder = new HttpForwarder('http://localhost:3000');
+      const hook = createHook({
+        forwardRequest: {
+          body: '{}',
+          signature: 'sig',
+        },
+      });
+
+      await forwarder.forward(hook);
+
+      const callArgs = mockFetch.mock.calls[0];
+      const headers = callArgs[1].headers;
+      expect(headers['Posthook-Id']).toBeUndefined();
+      expect(headers['Posthook-Timestamp']).toBeUndefined();
+      expect(headers['Posthook-Signature']).toBeUndefined();
+    });
+
     it('omits authorization header when not provided', async () => {
       mockFetch.mockResolvedValue({
         ok: true,

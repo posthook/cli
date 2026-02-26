@@ -186,6 +186,15 @@ export function createForwardHandler(
       if (hook.forwardRequest.authorization) {
         console.log(chalk.gray(`      Authorization: ${hook.forwardRequest.authorization}`));
       }
+      if (hook.forwardRequest.posthookId) {
+        console.log(chalk.gray(`      Posthook-Id: ${hook.forwardRequest.posthookId}`));
+      }
+      if (hook.forwardRequest.posthookTimestamp) {
+        console.log(chalk.gray(`      Posthook-Timestamp: ${hook.forwardRequest.posthookTimestamp}`));
+      }
+      if (hook.forwardRequest.posthookSignature) {
+        console.log(chalk.gray(`      Posthook-Signature: ${hook.forwardRequest.posthookSignature}`));
+      }
       console.log(chalk.gray('    Body:'));
       console.log(formatJson(hook.forwardRequest.body, '      '));
     }

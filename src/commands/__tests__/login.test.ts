@@ -48,6 +48,30 @@ describe('login', () => {
     it('returns true for valid 32 hex mixed case', () => {
       expect(validateApiKeyFormat('AbCdEf0123456789aBcDeF0123456789')).toBe(true);
     });
+
+    it('returns true for valid phk_ format with alpha prefix', () => {
+      expect(validateApiKeyFormat('phk_abc_ABCDEFGHIJKLMNOPQRSTUVWX')).toBe(true);
+    });
+
+    it('returns true for valid phk_ format with alphanumeric prefix', () => {
+      expect(validateApiKeyFormat('phk_ab3_ABCDEFGHIJKLMNOPQRSTUVWX')).toBe(true);
+    });
+
+    it('returns error for phk_ format with wrong prefix length', () => {
+      expect(validateApiKeyFormat('phk_ab_ABCDEFGHIJKLMNOPQRSTUVWX')).toBe('Invalid API key format');
+    });
+
+    it('returns error for phk_ format with wrong body length', () => {
+      expect(validateApiKeyFormat('phk_abc_ABCDEFGHIJKLMNOPQRSTUV')).toBe('Invalid API key format');
+    });
+
+    it('returns error for phk_ format with uppercase prefix', () => {
+      expect(validateApiKeyFormat('phk_ABC_ABCDEFGHIJKLMNOPQRSTUVWX')).toBe('Invalid API key format');
+    });
+
+    it('returns error for phk_ format with invalid body characters', () => {
+      expect(validateApiKeyFormat('phk_abc_ABCDEFGHIJKLMNOPQRSTUV_!')).toBe('Invalid API key format');
+    });
   });
 
   describe('login flow', () => {

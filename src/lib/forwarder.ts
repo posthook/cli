@@ -53,7 +53,7 @@ export class HttpForwarder {
       };
     }
 
-    const { body, signature, authorization } = hook.forwardRequest;
+    const { body, signature, authorization, posthookId, posthookTimestamp, posthookSignature } = hook.forwardRequest;
     const url = `${this.baseUrl}${hook.path}`;
 
     // Create AbortController for this request, keyed by hookId:attempt
@@ -73,6 +73,18 @@ export class HttpForwarder {
 
       if (authorization) {
         headers['Authorization'] = authorization;
+      }
+
+      if (posthookId) {
+        headers['Posthook-Id'] = posthookId;
+      }
+
+      if (posthookTimestamp) {
+        headers['Posthook-Timestamp'] = posthookTimestamp;
+      }
+
+      if (posthookSignature) {
+        headers['Posthook-Signature'] = posthookSignature;
       }
 
       const response = await fetch(url, {

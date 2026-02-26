@@ -4,16 +4,16 @@ import { saveConfig } from '../lib/config.js';
 import { validateApiKey } from '../lib/api.js';
 import type { LoginOptions } from '../types.js';
 
-/** Validate API key format (32 hex characters) */
+/** Validate API key format (legacy 32 hex chars or new phk_ prefix) */
 export function validateApiKeyFormat(value: string): string | true {
   if (!value) {
     return 'API key is required';
   }
-  // API key should be 32 hex characters
-  if (!/^[0-9a-f]{32}$/i.test(value)) {
-    return 'Invalid API key format';
-  }
-  return true;
+  // Legacy format: 32 hex characters
+  if (/^[0-9a-f]{32}$/i.test(value)) return true;
+  // New format: phk_<3 alphanumeric prefix>_<24 base62 chars>
+  if (/^phk_[a-z0-9]{3}_[A-Za-z0-9]{24}$/.test(value)) return true;
+  return 'Invalid API key format';
 }
 
 export async function login(options: LoginOptions = {}): Promise<void> {

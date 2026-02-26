@@ -208,6 +208,67 @@ describe('createForwardHandler', () => {
     consoleSpy.mockRestore();
   });
 
+  it('logs Posthook-* headers in verbose mode when present', async () => {
+    mockForwarder.forward.mockResolvedValue({
+      success: true,
+      statusCode: 200,
+      duration: 50,
+    });
+
+    const consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    const handler = createForwardHandler(
+      () => mockClient as any,
+      mockForwarder as any,
+      true
+    );
+
+    const hook = createHook({
+      forwardRequest: {
+        body: '{"test":true}',
+        signature: 'sig123',
+        posthookId: 'hook-789',
+        posthookTimestamp: '1706745600',
+        posthookSignature: 'v1=abcdef',
+      },
+    });
+
+    await handler(hook, emptyQueue);
+
+    const allOutput = consoleSpy.mock.calls.map(c => c[0]).join('\n');
+    expect(allOutput).toContain('Posthook-Id: hook-789');
+    expect(allOutput).toContain('Posthook-Timestamp: 1706745600');
+    expect(allOutput).toContain('Posthook-Signature: v1=abcdef');
+
+    consoleSpy.mockRestore();
+  });
+
+  it('omits Posthook-* headers in verbose mode when absent', async () => {
+    mockForwarder.forward.mockResolvedValue({
+      success: true,
+      statusCode: 200,
+      duration: 50,
+    });
+
+    const consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    const handler = createForwardHandler(
+      () => mockClient as any,
+      mockForwarder as any,
+      true
+    );
+
+    // Default createHook() has no posthook* fields
+    await handler(createHook(), emptyQueue);
+
+    const allOutput = consoleSpy.mock.calls.map(c => c[0]).join('\n');
+    expect(allOutput).not.toContain('Posthook-Id');
+    expect(allOutput).not.toContain('Posthook-Timestamp');
+    expect(allOutput).not.toContain('Posthook-Signature');
+
+    consoleSpy.mockRestore();
+  });
+
   it('handles hook without forwardRequest in verbose mode gracefully', async () => {
     mockForwarder.forward.mockResolvedValue({
       success: true,
