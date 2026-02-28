@@ -58,7 +58,7 @@ export async function diff(options: ConfigCommandOptions = {}): Promise<void> {
     console.log();
     console.log(chalk.cyan('  Local changes (will be applied):'));
     console.log();
-    console.log(formatDiff(localConfig, remoteConfig));
+    console.log(formatDiff(localConfig, remoteConfig, remoteResp.sequences));
   } catch (err) {
     if (err instanceof AuthenticationError) {
       console.error(chalk.red(`\n  ✗ ${err.message}\n`));

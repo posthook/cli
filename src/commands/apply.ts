@@ -61,7 +61,7 @@ export async function apply(options: ConfigCommandOptions = {}): Promise<void> {
     console.log();
     console.log(chalk.cyan('  Changes to apply:'));
     console.log();
-    console.log(formatDiff(localConfig, remoteConfig));
+    console.log(formatDiff(localConfig, remoteConfig, remoteResp.sequences));
 
     // Dry run stops here
     if (options.dryRun) {

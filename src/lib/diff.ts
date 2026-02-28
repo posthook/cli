@@ -262,8 +262,14 @@ export function hasDiff(local: ProjectConfig, remote: ProjectConfig): boolean {
   return hasSequenceDiff(local.sequences || [], remote.sequences || []);
 }
 
-/** Format diff for display. Direction: local changes relative to remote. */
-export function formatDiff(local: ProjectConfig, remote: ProjectConfig): string {
+/** Format diff for display. Direction: local changes relative to remote.
+ *  When remoteSequences is provided, shows next run times for modified sequences.
+ */
+export function formatDiff(
+  local: ProjectConfig,
+  remote: ProjectConfig,
+  remoteSequences?: { name: string; nextRuns?: string[] }[],
+): string {
   const sections = computeDiff(local, remote);
   const seqDiff = computeSequenceDiff(local.sequences || [], remote.sequences || []);
   if (sections.length === 0 && !seqDiff.added.length && !seqDiff.removed.length && !seqDiff.modified.length) {
@@ -314,66 +320,19 @@ export function formatDiff(local: ProjectConfig, remote: ProjectConfig): string 
       for (const change of mod.changes) {
         lines.push(chalk.yellow(`        ${change}`));
       }
+      // Show next runs for modified sequences (from remote data)
+      if (remoteSequences) {
+        const remoteSeq = remoteSequences.find(s => s.name === mod.name);
+        if (remoteSeq?.nextRuns && remoteSeq.nextRuns.length > 0) {
+          const formatted = remoteSeq.nextRuns.map(r => formatRunTime(r)).join(', ');
+          lines.push(chalk.gray(`        Next runs: ${formatted}`));
+        }
+      }
     }
 
     lines.push('');
   }
 
-  return lines.join('\n');
-}
-
-/** Format sequence diff with next run preview for diff/apply output */
-export function formatSequenceDiffWithPreview(
-  local: ProjectConfig,
-  remote: ProjectConfig,
-  remoteSequences?: { name: string; nextRuns?: string[] }[],
-): string {
-  const seqDiff = computeSequenceDiff(local.sequences || [], remote.sequences || []);
-  if (!seqDiff.added.length && !seqDiff.removed.length && !seqDiff.modified.length) {
-    return '';
-  }
-
-  // Build nextRuns lookup from remote response
-  const nextRunsByName = new Map<string, string[]>();
-  if (remoteSequences) {
-    for (const seq of remoteSequences) {
-      if (seq.nextRuns && seq.nextRuns.length > 0) {
-        nextRunsByName.set(seq.name, seq.nextRuns);
-      }
-    }
-  }
-
-  const lines: string[] = [];
-  lines.push('  [[sequences]]');
-
-  for (const seq of seqDiff.added) {
-    lines.push(chalk.green(`    + sequence "${seq.name}"`));
-    for (const line of describeSequenceFull(seq)) {
-      lines.push(chalk.green(`        ${line}`));
-    }
-  }
-
-  for (const seq of seqDiff.removed) {
-    lines.push(chalk.red(`    - sequence "${seq.name}"`));
-    for (const line of describeSequenceFull(seq)) {
-      lines.push(chalk.red(`        ${line}`));
-    }
-  }
-
-  for (const mod of seqDiff.modified) {
-    lines.push(chalk.yellow(`    ~ sequence "${mod.name}"`));
-    for (const change of mod.changes) {
-      lines.push(chalk.yellow(`        ${change}`));
-    }
-    // Show next runs for modified sequences (from remote data)
-    const nextRuns = nextRunsByName.get(mod.name);
-    if (nextRuns && nextRuns.length > 0) {
-      const formatted = nextRuns.map(r => formatRunTime(r)).join(', ');
-      lines.push(chalk.gray(`        Next runs: ${formatted}`));
-    }
-  }
-
-  lines.push('');
   return lines.join('\n');
 }
 
@@ -427,19 +386,6 @@ function describeSequenceFull(seq: SequenceToml): string[] {
   }
 
   return lines;
-}
-
-/** Describe a sequence's schedule type for display */
-function describeSequenceType(seq: SequenceToml): string {
-  if (seq.schedule) {
-    const parts = [seq.schedule.frequency];
-    if (seq.schedule.timezone) parts.push(seq.schedule.timezone);
-    return parts.join(', ');
-  }
-  if (seq.interval) {
-    return `every ${seq.interval.count} ${seq.interval.unit}`;
-  }
-  return 'unknown';
 }
 
 /** Format a run time string for display */

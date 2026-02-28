@@ -421,5 +421,66 @@ describe('diff', () => {
       const configWithSeq: ProjectConfig = { ...baseConfig, sequences: [calendarSequence] };
       expect(formatDiff(configWithSeq, { ...configWithSeq })).toBe('');
     });
+
+    it('shows next runs for modified sequences when remoteSequences provided', () => {
+      const modified: SequenceToml = {
+        ...calendarSequence,
+        schedule: { ...calendarSequence.schedule!, time: { hour: 10, minute: 30 } },
+      };
+      const local: ProjectConfig = { ...baseConfig, sequences: [modified] };
+      const remote: ProjectConfig = { ...baseConfig, sequences: [calendarSequence] };
+      const remoteSequences = [
+        { name: 'daily-check', nextRuns: ['2026-03-01T15:00:00Z', '2026-03-02T15:00:00Z'] },
+      ];
+      const output = formatDiff(local, remote, remoteSequences);
+      const plain = output.replace(/\x1b\[[0-9;]*m/g, '');
+
+      expect(plain).toContain('~ sequence "daily-check"');
+      expect(plain).toContain('Next runs:');
+    });
+
+    it('does not show next runs when remoteSequences is not provided', () => {
+      const modified: SequenceToml = {
+        ...calendarSequence,
+        schedule: { ...calendarSequence.schedule!, time: { hour: 10, minute: 30 } },
+      };
+      const local: ProjectConfig = { ...baseConfig, sequences: [modified] };
+      const remote: ProjectConfig = { ...baseConfig, sequences: [calendarSequence] };
+      const output = formatDiff(local, remote);
+      const plain = output.replace(/\x1b\[[0-9;]*m/g, '');
+
+      expect(plain).toContain('~ sequence "daily-check"');
+      expect(plain).not.toContain('Next runs:');
+    });
+
+    it('does not show next runs for sequences with no nextRuns data', () => {
+      const modified: SequenceToml = {
+        ...calendarSequence,
+        schedule: { ...calendarSequence.schedule!, time: { hour: 10, minute: 30 } },
+      };
+      const local: ProjectConfig = { ...baseConfig, sequences: [modified] };
+      const remote: ProjectConfig = { ...baseConfig, sequences: [calendarSequence] };
+      const remoteSequences = [
+        { name: 'daily-check', nextRuns: [] },
+      ];
+      const output = formatDiff(local, remote, remoteSequences);
+      const plain = output.replace(/\x1b\[[0-9;]*m/g, '');
+
+      expect(plain).toContain('~ sequence "daily-check"');
+      expect(plain).not.toContain('Next runs:');
+    });
+
+    it('does not show next runs for added or removed sequences', () => {
+      const local: ProjectConfig = { ...baseConfig, sequences: [calendarSequence] };
+      const remote: ProjectConfig = { ...baseConfig, sequences: [] };
+      const remoteSequences = [
+        { name: 'daily-check', nextRuns: ['2026-03-01T15:00:00Z'] },
+      ];
+      const output = formatDiff(local, remote, remoteSequences);
+      const plain = output.replace(/\x1b\[[0-9;]*m/g, '');
+
+      expect(plain).toContain('+ sequence "daily-check"');
+      expect(plain).not.toContain('Next runs:');
+    });
   });
 });
