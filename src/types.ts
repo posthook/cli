@@ -61,6 +61,14 @@ export interface CLISequenceStep {
   path: string;
   dependsOn?: string[];
   data?: unknown;
+  retryOverride?: {
+    minRetries: number;
+    delaySecs: number;
+    strategy: string;
+    backoffFactor?: number;
+    maxDelaySecs?: number;
+    jitter: boolean;
+  };
 }
 
 export interface CLINotificationConfig {

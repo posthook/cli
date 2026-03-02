@@ -1,5 +1,5 @@
 import chalk from 'chalk';
-import type { ProjectConfig, SequenceToml } from './toml.js';
+import type { ProjectConfig, SequenceToml, SequenceStepToml } from './toml.js';
 
 interface DiffEntry {
   key: string;
@@ -196,6 +196,11 @@ function compareSequences(local: SequenceToml, remote: SequenceToml): string[] {
     if (!deepEqual(ls.data, rs.data)) {
       changes.push(`step "${name}" data: ${JSON.stringify(rs.data) ?? '(none)'} → ${JSON.stringify(ls.data) ?? '(none)'}`);
     }
+    if (!deepEqual(normalizeRetryOverride(ls.retry_override), normalizeRetryOverride(rs.retry_override))) {
+      const oldVal = formatRetryOverride(rs.retry_override);
+      const newVal = formatRetryOverride(ls.retry_override);
+      changes.push(`step "${name}" retry_override: ${oldVal} → ${newVal}`);
+    }
   }
 
   return changes;
@@ -219,6 +224,34 @@ function compareArrayField(entries: DiffEntry[], key: string, localArr: unknown[
   if (l.length !== r.length || !l.every((v, i) => v === r[i])) {
     entries.push({ key, oldValue: r, newValue: l });
   }
+}
+
+/** Format a retry_override for display, showing all relevant fields */
+function formatRetryOverride(ro: SequenceStepToml['retry_override'] | null | undefined): string {
+  if (!ro) return '(project defaults)';
+  const parts = [`${ro.strategy}`, `${ro.min_retries} retries`, `${ro.delay_seconds}s delay`];
+  if (ro.strategy === 'exponential') {
+    if (ro.backoff_factor) parts.push(`${ro.backoff_factor}x backoff`);
+    if (ro.max_delay_seconds) parts.push(`${ro.max_delay_seconds}s max`);
+  }
+  if (ro.jitter) parts.push('jitter');
+  return parts.join(', ');
+}
+
+/** Normalize a retry_override to match backend defaults so we don't report phantom diffs.
+ *  Mirrors the Go NormalizeAndValidate logic in phmodels.go. */
+function normalizeRetryOverride(
+  ro: SequenceStepToml['retry_override'] | null | undefined,
+): SequenceStepToml['retry_override'] | null {
+  if (!ro) return null;
+  const n = { ...ro, jitter: ro.jitter ?? false };
+  if (n.strategy === 'exponential') {
+    n.backoff_factor ??= 2.0;
+  } else {
+    delete n.backoff_factor;
+    delete n.max_delay_seconds;
+  }
+  return n;
 }
 
 /** Deep equality check that ignores object key order */
@@ -381,6 +414,9 @@ function describeSequenceFull(seq: SequenceToml): string[] {
     }
     if (step.data !== undefined && step.data !== null) {
       stepLine += ` data=${JSON.stringify(step.data)}`;
+    }
+    if (step.retry_override) {
+      stepLine += ` retry_override=${formatRetryOverride(step.retry_override)}`;
     }
     lines.push(stepLine);
   }

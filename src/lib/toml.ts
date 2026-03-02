@@ -1,11 +1,19 @@
 import { parse } from 'smol-toml';
 import fs from 'fs';
-import type { CLIConfigResponse, CLIConfigUpdateRequest, CLISequenceConfig } from '../types.js';
+import type { CLIConfigResponse, CLIConfigUpdateRequest, CLISequenceConfig, CLISequenceStep } from '../types.js';
 
 export interface SequenceStepToml {
   path: string;
   depends_on?: string[];
   data?: unknown;
+  retry_override?: {
+    min_retries: number;
+    delay_seconds: number;
+    strategy: string;
+    backoff_factor?: number;
+    max_delay_seconds?: number;
+    jitter: boolean;
+  };
 }
 
 export interface SequenceToml {
@@ -167,6 +175,31 @@ export function validateSequences(sequences: SequenceToml[]): void {
           }
         }
       }
+      // Validate retry_override if present
+      if (step.retry_override) {
+        const ro = step.retry_override;
+        const validStrategies = ['fixed', 'exponential'];
+        if (!ro.strategy || !validStrategies.includes(ro.strategy)) {
+          throw new Error(`${prefix} "${seq.name}": step "${stepName}" retry_override.strategy must be "fixed" or "exponential"`);
+        }
+        if (ro.min_retries === undefined || ro.min_retries < 1 || ro.min_retries > 15) {
+          throw new Error(`${prefix} "${seq.name}": step "${stepName}" retry_override.min_retries must be between 1 and 15`);
+        }
+        if (ro.delay_seconds === undefined || ro.delay_seconds < 5 || ro.delay_seconds > 60) {
+          throw new Error(`${prefix} "${seq.name}": step "${stepName}" retry_override.delay_seconds must be between 5 and 60`);
+        }
+        if (ro.strategy === 'exponential') {
+          if (ro.max_delay_seconds === undefined) {
+            throw new Error(`${prefix} "${seq.name}": step "${stepName}" retry_override.max_delay_seconds is required for exponential strategy`);
+          }
+          if (ro.max_delay_seconds < 60 || ro.max_delay_seconds > 3600) {
+            throw new Error(`${prefix} "${seq.name}": step "${stepName}" retry_override.max_delay_seconds must be between 60 and 3600`);
+          }
+          if (ro.backoff_factor !== undefined && (ro.backoff_factor < 1.1 || ro.backoff_factor > 4.0)) {
+            throw new Error(`${prefix} "${seq.name}": step "${stepName}" retry_override.backoff_factor must be between 1.1 and 4.0`);
+          }
+        }
+      }
     }
   }
 }
@@ -283,6 +316,21 @@ export function buildCommentedToml(config: ProjectConfig): string {
         if (step.data !== undefined && step.data !== null) {
           // Render data as inline table
           lines.push(`data = ${formatInlineData(step.data)}`);
+        }
+        if (step.retry_override) {
+          const ro = step.retry_override;
+          lines.push('');
+          lines.push(`[sequences.steps.${stepName}.retry_override]`);
+          lines.push(`min_retries = ${ro.min_retries}`);
+          lines.push(`delay_seconds = ${ro.delay_seconds}`);
+          lines.push(`strategy = ${q(ro.strategy)}`);
+          if (ro.backoff_factor !== undefined) {
+            lines.push(`backoff_factor = ${formatFloat(ro.backoff_factor)}`);
+          }
+          if (ro.max_delay_seconds !== undefined) {
+            lines.push(`max_delay_seconds = ${ro.max_delay_seconds}`);
+          }
+          lines.push(`jitter = ${ro.jitter}`);
         }
       }
     }
@@ -437,7 +485,7 @@ function apiSequenceToToml(seq: CLISequenceConfig): SequenceToml {
     toml.end_at = seq.endAt;
   }
 
-  // Convert steps: dependsOn → depends_on
+  // Convert steps: dependsOn → depends_on, retryOverride → retry_override
   for (const [name, step] of Object.entries(seq.steps)) {
     const tomlStep: SequenceStepToml = { path: step.path };
     if (step.dependsOn && step.dependsOn.length > 0) {
@@ -445,6 +493,21 @@ function apiSequenceToToml(seq: CLISequenceConfig): SequenceToml {
     }
     if (step.data !== undefined && step.data !== null) {
       tomlStep.data = step.data;
+    }
+    if (step.retryOverride) {
+      const ro = step.retryOverride;
+      tomlStep.retry_override = {
+        min_retries: ro.minRetries,
+        delay_seconds: ro.delaySecs,
+        strategy: ro.strategy,
+        jitter: ro.jitter,
+      };
+      if (ro.backoffFactor !== undefined) {
+        tomlStep.retry_override.backoff_factor = ro.backoffFactor;
+      }
+      if (ro.maxDelaySecs !== undefined) {
+        tomlStep.retry_override.max_delay_seconds = ro.maxDelaySecs;
+      }
     }
     toml.steps[name] = tomlStep;
   }
@@ -521,14 +584,29 @@ function tomlSequenceToApi(seq: SequenceToml): CLISequenceConfig {
     apiSeq.endAt = seq.end_at;
   }
 
-  // Convert steps: depends_on → dependsOn
+  // Convert steps: depends_on → dependsOn, retry_override → retryOverride
   for (const [name, step] of Object.entries(seq.steps)) {
-    const apiStep: { path: string; dependsOn?: string[]; data?: unknown } = { path: step.path };
+    const apiStep: CLISequenceStep = { path: step.path };
     if (step.depends_on && step.depends_on.length > 0) {
       apiStep.dependsOn = step.depends_on;
     }
     if (step.data !== undefined && step.data !== null) {
       apiStep.data = step.data;
+    }
+    if (step.retry_override) {
+      const ro = step.retry_override;
+      apiStep.retryOverride = {
+        minRetries: ro.min_retries,
+        delaySecs: ro.delay_seconds,
+        strategy: ro.strategy,
+        jitter: ro.jitter ?? false,
+      };
+      if (ro.backoff_factor !== undefined) {
+        apiStep.retryOverride.backoffFactor = ro.backoff_factor;
+      }
+      if (ro.max_delay_seconds !== undefined) {
+        apiStep.retryOverride.maxDelaySecs = ro.max_delay_seconds;
+      }
     }
     apiSeq.steps[name] = apiStep;
   }

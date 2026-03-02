@@ -922,6 +922,199 @@ unit = "hours"
     });
   });
 
+  describe('loadToml with step retry_override', () => {
+    it('parses a step with retry_override', async () => {
+      vi.mocked(fs.readFileSync).mockReturnValue(`
+project = "aaaaaaaa-bbbb-4ccc-9ddd-eeeeeeeeeeee"
+
+[[sequences]]
+name = "retry-test"
+
+[sequences.interval]
+count = 1
+unit = "hours"
+
+[sequences.steps.ping]
+path = "/webhooks/ping"
+
+[sequences.steps.ping.retry_override]
+min_retries = 3
+delay_seconds = 10
+strategy = "exponential"
+backoff_factor = 2.0
+max_delay_seconds = 300
+jitter = true
+`);
+
+      const { loadToml } = await import('../toml.js');
+      const config = loadToml('/path/to/posthook.toml');
+
+      const step = config.sequences![0].steps['ping'];
+      expect(step.retry_override).toBeDefined();
+      expect(step.retry_override!.min_retries).toBe(3);
+      expect(step.retry_override!.delay_seconds).toBe(10);
+      expect(step.retry_override!.strategy).toBe('exponential');
+      expect(step.retry_override!.backoff_factor).toBe(2.0);
+      expect(step.retry_override!.max_delay_seconds).toBe(300);
+      expect(step.retry_override!.jitter).toBe(true);
+    });
+
+    it('allows steps without retry_override (project defaults)', async () => {
+      vi.mocked(fs.readFileSync).mockReturnValue(`
+project = "aaaaaaaa-bbbb-4ccc-9ddd-eeeeeeeeeeee"
+
+[[sequences]]
+name = "no-retry"
+
+[sequences.interval]
+count = 1
+unit = "hours"
+
+[sequences.steps.ping]
+path = "/webhooks/ping"
+`);
+
+      const { loadToml } = await import('../toml.js');
+      const config = loadToml('/path/to/posthook.toml');
+
+      expect(config.sequences![0].steps['ping'].retry_override).toBeUndefined();
+    });
+
+    it('rejects invalid strategy in retry_override', async () => {
+      vi.mocked(fs.readFileSync).mockReturnValue(`
+project = "aaaaaaaa-bbbb-4ccc-9ddd-eeeeeeeeeeee"
+
+[[sequences]]
+name = "bad-retry"
+
+[sequences.interval]
+count = 1
+unit = "hours"
+
+[sequences.steps.ping]
+path = "/webhooks/ping"
+
+[sequences.steps.ping.retry_override]
+min_retries = 3
+delay_seconds = 10
+strategy = "invalid"
+jitter = false
+`);
+
+      const { loadToml } = await import('../toml.js');
+      expect(() => loadToml('/path/to/posthook.toml')).toThrow(/retry_override.strategy must be "fixed" or "exponential"/);
+    });
+
+    it('rejects min_retries out of range', async () => {
+      vi.mocked(fs.readFileSync).mockReturnValue(`
+project = "aaaaaaaa-bbbb-4ccc-9ddd-eeeeeeeeeeee"
+
+[[sequences]]
+name = "bad-retries"
+
+[sequences.interval]
+count = 1
+unit = "hours"
+
+[sequences.steps.ping]
+path = "/webhooks/ping"
+
+[sequences.steps.ping.retry_override]
+min_retries = 20
+delay_seconds = 10
+strategy = "fixed"
+jitter = false
+`);
+
+      const { loadToml } = await import('../toml.js');
+      expect(() => loadToml('/path/to/posthook.toml')).toThrow(/retry_override.min_retries must be between 1 and 15/);
+    });
+
+    it('rejects exponential without max_delay_seconds', async () => {
+      vi.mocked(fs.readFileSync).mockReturnValue(`
+project = "aaaaaaaa-bbbb-4ccc-9ddd-eeeeeeeeeeee"
+
+[[sequences]]
+name = "missing-max-delay"
+
+[sequences.interval]
+count = 1
+unit = "hours"
+
+[sequences.steps.ping]
+path = "/webhooks/ping"
+
+[sequences.steps.ping.retry_override]
+min_retries = 3
+delay_seconds = 10
+strategy = "exponential"
+jitter = false
+`);
+
+      const { loadToml } = await import('../toml.js');
+      expect(() => loadToml('/path/to/posthook.toml')).toThrow(/retry_override.max_delay_seconds is required for exponential/);
+    });
+  });
+
+  describe('round-trip with retry_override', () => {
+    it('round-trips retry_override through apiResponseToToml and tomlToApiRequest', async () => {
+      const { apiResponseToToml, tomlToApiRequest } = await import('../toml.js');
+
+      const apiResp: CLIConfigResponse = {
+        id: 'proj-uuid',
+        name: 'my-app',
+        signingKey: 'key',
+        domain: '',
+        websocketEnabled: false,
+        minRetries: 3,
+        retryDelaySecs: 30,
+        retryStrategy: 'fixed',
+        notifications: {
+          channels: [], groupWaitSecs: 0, followUpIntervalSecs: 0,
+          excessFailureThreshold: 0, baselineWindowMins: 0, recentWindowMins: 0,
+          minDeliveries: 0, notifyOnRecovery: false,
+        },
+        retention: { days: 30 },
+        sequences: [
+          {
+            name: 'retry-seq',
+            interval: { count: 1, unit: 'hours' },
+            steps: {
+              'ping': {
+                path: '/webhooks/ping',
+                retryOverride: {
+                  minRetries: 5,
+                  delaySecs: 15,
+                  strategy: 'exponential',
+                  backoffFactor: 2.0,
+                  maxDelaySecs: 300,
+                  jitter: true,
+                },
+              },
+              'check': { path: '/webhooks/check' },
+            },
+          },
+        ],
+      };
+
+      const toml = apiResponseToToml(apiResp);
+      const req = tomlToApiRequest(toml);
+
+      expect(req.sequences).toHaveLength(1);
+      const pingStep = req.sequences![0].steps['ping'];
+      expect(pingStep.retryOverride).toBeDefined();
+      expect(pingStep.retryOverride!.minRetries).toBe(5);
+      expect(pingStep.retryOverride!.delaySecs).toBe(15);
+      expect(pingStep.retryOverride!.strategy).toBe('exponential');
+      expect(pingStep.retryOverride!.backoffFactor).toBe(2.0);
+      expect(pingStep.retryOverride!.maxDelaySecs).toBe(300);
+      expect(pingStep.retryOverride!.jitter).toBe(true);
+
+      // Step without retryOverride should have undefined
+      expect(req.sequences![0].steps['check'].retryOverride).toBeUndefined();
+    });
+  });
+
   describe('saveToml with sequences', () => {
     it('includes sequence example when no sequences', async () => {
       vi.mocked(fs.existsSync).mockReturnValue(false);
@@ -1002,6 +1195,44 @@ unit = "hours"
       expect(written).toContain('every_n = 2');
       expect(written).toContain('start_at = "2026-03-01T00:00:00Z"');
       expect(written).toContain('end_at = "2026-12-31T23:59:59Z"');
+    });
+
+    it('serializes step retry_override as sub-table', async () => {
+      vi.mocked(fs.existsSync).mockReturnValue(false);
+      vi.mocked(fs.writeFileSync).mockReturnValue(undefined);
+
+      const { saveToml } = await import('../toml.js');
+      saveToml('/path/to/posthook.toml', {
+        project: 'proj-uuid',
+        sequences: [
+          {
+            name: 'retry-seq',
+            interval: { count: 1, unit: 'hours' },
+            steps: {
+              ping: {
+                path: '/webhooks/ping',
+                retry_override: {
+                  min_retries: 3,
+                  delay_seconds: 10,
+                  strategy: 'exponential',
+                  backoff_factor: 2.0,
+                  max_delay_seconds: 300,
+                  jitter: true,
+                },
+              },
+            },
+          },
+        ],
+      });
+
+      const written = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
+      expect(written).toContain('[sequences.steps.ping.retry_override]');
+      expect(written).toContain('min_retries = 3');
+      expect(written).toContain('delay_seconds = 10');
+      expect(written).toContain('strategy = "exponential"');
+      expect(written).toContain('backoff_factor = 2.0');
+      expect(written).toContain('max_delay_seconds = 300');
+      expect(written).toContain('jitter = true');
     });
 
     it('serializes step data and depends_on', async () => {

@@ -333,6 +333,246 @@ describe('diff', () => {
       expect(diff.modified[0].changes).toContainEqual(expect.stringContaining('step "s1" data'));
     });
 
+    it('detects retry_override added to step', () => {
+      const withRetry: SequenceToml = {
+        ...intervalSequence,
+        steps: {
+          poll: {
+            path: '/webhooks/poll',
+            retry_override: {
+              min_retries: 3,
+              delay_seconds: 10,
+              strategy: 'fixed',
+              jitter: false,
+            },
+          },
+        },
+      };
+      const diff = computeSequenceDiff([withRetry], [intervalSequence]);
+      expect(diff.modified).toHaveLength(1);
+      expect(diff.modified[0].changes).toContainEqual(
+        expect.stringContaining('step "poll" retry_override')
+      );
+    });
+
+    it('detects retry_override removed from step', () => {
+      const withRetry: SequenceToml = {
+        ...intervalSequence,
+        steps: {
+          poll: {
+            path: '/webhooks/poll',
+            retry_override: {
+              min_retries: 3,
+              delay_seconds: 10,
+              strategy: 'fixed',
+              jitter: false,
+            },
+          },
+        },
+      };
+      const diff = computeSequenceDiff([intervalSequence], [withRetry]);
+      expect(diff.modified).toHaveLength(1);
+      expect(diff.modified[0].changes).toContainEqual(
+        expect.stringContaining('step "poll" retry_override: fixed, 3 retries, 10s delay → (project defaults)')
+      );
+    });
+
+    it('detects retry_override strategy change', () => {
+      const fixed: SequenceToml = {
+        ...intervalSequence,
+        steps: {
+          poll: {
+            path: '/webhooks/poll',
+            retry_override: {
+              min_retries: 3,
+              delay_seconds: 10,
+              strategy: 'fixed',
+              jitter: false,
+            },
+          },
+        },
+      };
+      const exponential: SequenceToml = {
+        ...intervalSequence,
+        steps: {
+          poll: {
+            path: '/webhooks/poll',
+            retry_override: {
+              min_retries: 3,
+              delay_seconds: 10,
+              strategy: 'exponential',
+              backoff_factor: 2.0,
+              max_delay_seconds: 300,
+              jitter: true,
+            },
+          },
+        },
+      };
+      const diff = computeSequenceDiff([exponential], [fixed]);
+      expect(diff.modified).toHaveLength(1);
+      expect(diff.modified[0].changes).toContainEqual(
+        expect.stringContaining('step "poll" retry_override: fixed, 3 retries, 10s delay → exponential, 3 retries, 10s delay, 2x backoff, 300s max, jitter')
+      );
+    });
+
+    it('no diff when retry_override is identical', () => {
+      const withRetry: SequenceToml = {
+        ...intervalSequence,
+        steps: {
+          poll: {
+            path: '/webhooks/poll',
+            retry_override: {
+              min_retries: 3,
+              delay_seconds: 10,
+              strategy: 'fixed',
+              jitter: false,
+            },
+          },
+        },
+      };
+      const diff = computeSequenceDiff([withRetry], [{ ...withRetry }]);
+      expect(diff.modified).toHaveLength(0);
+    });
+
+    it('no diff when exponential backoff_factor defaults to 2.0', () => {
+      const localWithoutBackoff: SequenceToml = {
+        ...intervalSequence,
+        steps: {
+          poll: {
+            path: '/webhooks/poll',
+            retry_override: {
+              min_retries: 3,
+              delay_seconds: 10,
+              strategy: 'exponential',
+              max_delay_seconds: 300,
+              jitter: false,
+            },
+          },
+        },
+      };
+      const remoteWithBackoff: SequenceToml = {
+        ...intervalSequence,
+        steps: {
+          poll: {
+            path: '/webhooks/poll',
+            retry_override: {
+              min_retries: 3,
+              delay_seconds: 10,
+              strategy: 'exponential',
+              backoff_factor: 2.0,
+              max_delay_seconds: 300,
+              jitter: false,
+            },
+          },
+        },
+      };
+      const diff = computeSequenceDiff([localWithoutBackoff], [remoteWithBackoff]);
+      expect(diff.modified).toHaveLength(0);
+    });
+
+    it('no diff when jitter defaults to false', () => {
+      const localNoJitter: SequenceToml = {
+        ...intervalSequence,
+        steps: {
+          poll: {
+            path: '/webhooks/poll',
+            retry_override: {
+              min_retries: 3,
+              delay_seconds: 10,
+              strategy: 'fixed',
+            } as SequenceStepToml['retry_override'] & object,
+          },
+        },
+      };
+      const remoteWithJitter: SequenceToml = {
+        ...intervalSequence,
+        steps: {
+          poll: {
+            path: '/webhooks/poll',
+            retry_override: {
+              min_retries: 3,
+              delay_seconds: 10,
+              strategy: 'fixed',
+              jitter: false,
+            },
+          },
+        },
+      };
+      const diff = computeSequenceDiff([localNoJitter], [remoteWithJitter]);
+      expect(diff.modified).toHaveLength(0);
+    });
+
+    it('no diff when fixed strategy strips backoff fields', () => {
+      const localWithExtra: SequenceToml = {
+        ...intervalSequence,
+        steps: {
+          poll: {
+            path: '/webhooks/poll',
+            retry_override: {
+              min_retries: 3,
+              delay_seconds: 10,
+              strategy: 'fixed',
+              backoff_factor: 2.0,
+              max_delay_seconds: 300,
+              jitter: false,
+            },
+          },
+        },
+      };
+      const remoteClean: SequenceToml = {
+        ...intervalSequence,
+        steps: {
+          poll: {
+            path: '/webhooks/poll',
+            retry_override: {
+              min_retries: 3,
+              delay_seconds: 10,
+              strategy: 'fixed',
+              jitter: false,
+            },
+          },
+        },
+      };
+      const diff = computeSequenceDiff([localWithExtra], [remoteClean]);
+      expect(diff.modified).toHaveLength(0);
+    });
+
+    it('still detects actual retry_override changes after normalization', () => {
+      const local: SequenceToml = {
+        ...intervalSequence,
+        steps: {
+          poll: {
+            path: '/webhooks/poll',
+            retry_override: {
+              min_retries: 5,
+              delay_seconds: 10,
+              strategy: 'fixed',
+              jitter: false,
+            },
+          },
+        },
+      };
+      const remote: SequenceToml = {
+        ...intervalSequence,
+        steps: {
+          poll: {
+            path: '/webhooks/poll',
+            retry_override: {
+              min_retries: 3,
+              delay_seconds: 10,
+              strategy: 'fixed',
+              jitter: false,
+            },
+          },
+        },
+      };
+      const diff = computeSequenceDiff([local], [remote]);
+      expect(diff.modified).toHaveLength(1);
+      expect(diff.modified[0].changes).toContainEqual(
+        expect.stringContaining('step "poll" retry_override')
+      );
+    });
+
     it('handles empty local and remote sequences', () => {
       const diff = computeSequenceDiff([], []);
       expect(diff.added).toEqual([]);
