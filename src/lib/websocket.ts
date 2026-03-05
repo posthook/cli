@@ -297,13 +297,20 @@ export class WebSocketClient {
     }
   }
 
-  sendAck(hookId: string, success: boolean, error: string | null = null): void {
+  sendAck(
+    hookId: string,
+    success: boolean,
+    error: string | null = null,
+    options: { async?: boolean; timeout?: number } = {}
+  ): void {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       console.error(chalk.red('Cannot send ack: not connected'));
       return;
     }
     const msg: AckMessage = { type: 'ack', hookId, success };
     if (error) msg.error = error;
+    if (options.async) msg.async = true;
+    if (options.timeout && options.timeout > 0) msg.timeout = options.timeout;
     this.ws.send(JSON.stringify(msg));
   }
 

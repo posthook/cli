@@ -27,10 +27,15 @@ describe('HttpForwarder', () => {
     createdAt: '2024-01-01T00:00:00Z',
     attempt: 1,
     maxAttempts: 3,
+    ackUrl: 'https://api.posthook.io/v1/hooks/hook-123/ack?token=abc',
+    nackUrl: 'https://api.posthook.io/v1/hooks/hook-123/nack?token=abc',
     forwardRequest: {
       body: '{"test":true}',
       signature: 'abc123',
       authorization: 'Bearer token',
+      posthookId: 'hook-456',
+      posthookTimestamp: '1706745600',
+      posthookSignature: 'v1=a1b2c3d4',
     },
     ...overrides,
   });
@@ -40,6 +45,7 @@ describe('HttpForwarder', () => {
       mockFetch.mockResolvedValue({
         ok: true,
         status: 200,
+        headers: new Headers(),
       });
 
       const { HttpForwarder } = await import('../forwarder.js');
@@ -63,10 +69,53 @@ describe('HttpForwarder', () => {
       );
     });
 
+    it('injects async callback headers into forwarded request', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        status: 202,
+        headers: new Headers({
+          'Posthook-Async-Timeout': '600',
+        }),
+      });
+
+      const { HttpForwarder } = await import('../forwarder.js');
+      const forwarder = new HttpForwarder('http://localhost:3000');
+      const result = await forwarder.forward(createHook());
+
+      expect(result.kind).toBe('async_accepted');
+      expect(result.asyncTimeout).toBe(600);
+
+      const callArgs = mockFetch.mock.calls[0];
+      const headers = callArgs[1].headers;
+      expect(headers['Posthook-Ack-URL']).toBe('https://api.posthook.io/v1/hooks/hook-123/ack?token=abc');
+      expect(headers['Posthook-Nack-URL']).toBe('https://api.posthook.io/v1/hooks/hook-123/nack?token=abc');
+    });
+
+    it('omits async callback headers when hook has none', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+      });
+
+      const { HttpForwarder } = await import('../forwarder.js');
+      const forwarder = new HttpForwarder('http://localhost:3000');
+      await forwarder.forward(createHook({
+        ackUrl: undefined,
+        nackUrl: undefined,
+      }));
+
+      const callArgs = mockFetch.mock.calls[0];
+      const headers = callArgs[1].headers;
+      expect(headers['Posthook-Ack-URL']).toBeUndefined();
+      expect(headers['Posthook-Nack-URL']).toBeUndefined();
+    });
+
     it('omits signature header when not provided', async () => {
       mockFetch.mockResolvedValue({
         ok: true,
         status: 200,
+        headers: new Headers(),
       });
 
       const { HttpForwarder } = await import('../forwarder.js');
@@ -89,19 +138,12 @@ describe('HttpForwarder', () => {
       mockFetch.mockResolvedValue({
         ok: true,
         status: 200,
+        headers: new Headers(),
       });
 
       const { HttpForwarder } = await import('../forwarder.js');
       const forwarder = new HttpForwarder('http://localhost:3000');
-      const hook = createHook({
-        forwardRequest: {
-          body: '{"test":true}',
-          signature: 'abc123',
-          posthookId: 'hook-456',
-          posthookTimestamp: '1706745600',
-          posthookSignature: 'v1=a1b2c3d4',
-        },
-      });
+      const hook = createHook();
 
       await forwarder.forward(hook);
 
@@ -116,6 +158,7 @@ describe('HttpForwarder', () => {
       mockFetch.mockResolvedValue({
         ok: true,
         status: 200,
+        headers: new Headers(),
       });
 
       const { HttpForwarder } = await import('../forwarder.js');
@@ -140,6 +183,7 @@ describe('HttpForwarder', () => {
       mockFetch.mockResolvedValue({
         ok: true,
         status: 200,
+        headers: new Headers(),
       });
 
       const { HttpForwarder } = await import('../forwarder.js');
@@ -163,13 +207,14 @@ describe('HttpForwarder', () => {
       mockFetch.mockResolvedValue({
         ok: true,
         status: 201,
+        headers: new Headers(),
       });
 
       const { HttpForwarder } = await import('../forwarder.js');
       const forwarder = new HttpForwarder('http://localhost:3000');
       const result = await forwarder.forward(createHook());
 
-      expect(result.success).toBe(true);
+      expect(result.kind).toBe('sync_success');
       expect(result.statusCode).toBe(201);
       expect(result.duration).toBeGreaterThanOrEqual(0);
     });
@@ -179,13 +224,14 @@ describe('HttpForwarder', () => {
         ok: false,
         status: 500,
         statusText: 'Internal Server Error',
+        headers: new Headers(),
       });
 
       const { HttpForwarder } = await import('../forwarder.js');
       const forwarder = new HttpForwarder('http://localhost:3000');
       const result = await forwarder.forward(createHook());
 
-      expect(result.success).toBe(false);
+      expect(result.kind).toBe('failure');
       expect(result.statusCode).toBe(500);
       expect(result.error).toContain('500');
     });
@@ -197,7 +243,7 @@ describe('HttpForwarder', () => {
 
       const result = await forwarder.forward(hook);
 
-      expect(result.success).toBe(false);
+      expect(result.kind).toBe('failure');
       expect(result.error).toContain('No forward request data');
       expect(mockFetch).not.toHaveBeenCalled();
     });
@@ -206,6 +252,7 @@ describe('HttpForwarder', () => {
       mockFetch.mockResolvedValue({
         ok: true,
         status: 200,
+        headers: new Headers(),
       });
 
       const { HttpForwarder } = await import('../forwarder.js');
@@ -227,7 +274,7 @@ describe('HttpForwarder', () => {
       const forwarder = new HttpForwarder('http://localhost:3000');
       const result = await forwarder.forward(createHook());
 
-      expect(result.success).toBe(false);
+      expect(result.kind).toBe('failure');
       expect(result.error).toContain('Connection refused');
     });
 
@@ -240,17 +287,14 @@ describe('HttpForwarder', () => {
       const forwarder = new HttpForwarder('http://localhost:3000');
       const result = await forwarder.forward(createHook());
 
-      expect(result.success).toBe(false);
+      expect(result.kind).toBe('failure');
       expect(result.error).toContain('timed out');
     });
   });
 
   describe('abort', () => {
     it('aborts pending request', async () => {
-      let abortController: AbortController | null = null;
-
       mockFetch.mockImplementation((_url, options) => {
-        abortController = options.signal;
         return new Promise((_, reject) => {
           options.signal.addEventListener('abort', () => {
             const error = new Error('Aborted');
@@ -264,16 +308,12 @@ describe('HttpForwarder', () => {
       const forwarder = new HttpForwarder('http://localhost:3000');
       const hook = createHook();
 
-      // Start the request (don't await)
       const resultPromise = forwarder.forward(hook);
-
-      // Abort it
       forwarder.abort(hook.id, hook.attempt);
 
       const result = await resultPromise;
 
-      expect(result.success).toBe(false);
-      expect(result.aborted).toBe(true);
+      expect(result.kind).toBe('aborted');
       expect(result.error).toContain('aborted');
     });
 
@@ -281,7 +321,6 @@ describe('HttpForwarder', () => {
       const { HttpForwarder } = await import('../forwarder.js');
       const forwarder = new HttpForwarder('http://localhost:3000');
 
-      // Should not throw
       expect(() => forwarder.abort('nonexistent', 1)).not.toThrow();
     });
   });

@@ -26,6 +26,8 @@ describe('api', () => {
 
       mockFetch.mockResolvedValue({
         ok: true,
+        status: 200,
+        statusText: 'OK',
         json: () => Promise.resolve(ticketResponse),
       });
 
@@ -86,6 +88,19 @@ describe('api', () => {
       await expect(getTicket('https://api.test.io', 'key')).rejects.not.toThrow(AuthenticationError);
     });
 
+    it('rejects unexpected 201 ticket responses', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        status: 201,
+        statusText: 'Created',
+        text: () => Promise.resolve('created unexpectedly'),
+      });
+
+      const { getTicket } = await import('../api.js');
+
+      await expect(getTicket('https://api.test.io', 'key')).rejects.toThrow(/API error: 201 Created/);
+    });
+
     it('throws timeout error when request aborted', async () => {
       const abortError = new Error('Aborted');
       abortError.name = 'AbortError';
@@ -120,6 +135,8 @@ describe('api', () => {
       const ticketResponse = { data: { ticket: 'test', url: 'wss://test', expiresAt: '' } };
       mockFetch.mockResolvedValue({
         ok: true,
+        status: 200,
+        statusText: 'OK',
         json: () => Promise.resolve(ticketResponse),
       });
 
@@ -145,6 +162,8 @@ describe('api', () => {
       };
       mockFetch.mockResolvedValue({
         ok: true,
+        status: 200,
+        statusText: 'OK',
         json: () => Promise.resolve(ticketResponse),
       });
 

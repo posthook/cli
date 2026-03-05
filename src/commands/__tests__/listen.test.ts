@@ -109,7 +109,7 @@ describe('createForwardHandler', () => {
 
   it('sends positive ack on successful forward', async () => {
     mockForwarder.forward.mockResolvedValue({
-      success: true,
+      kind: 'sync_success',
       statusCode: 200,
       duration: 50,
     });
@@ -126,9 +126,51 @@ describe('createForwardHandler', () => {
     expect(mockClient.sendAck).toHaveBeenCalledWith('hook-123', true);
   });
 
+  it('sends async ack when forward target returns 202', async () => {
+    mockForwarder.forward.mockResolvedValue({
+      kind: 'async_accepted',
+      asyncTimeout: 600,
+      duration: 50,
+    });
+
+    const handler = createForwardHandler(
+      () => mockClient as any,
+      mockForwarder as any,
+      false
+    );
+
+    await handler(createHook({ ackUrl: 'https://api.posthook.io/ack', nackUrl: 'https://api.posthook.io/nack' }), emptyQueue);
+
+    expect(mockClient.sendAck).toHaveBeenCalledWith('hook-123', true, null, {
+      async: true,
+      timeout: 600,
+    });
+  });
+
+  it('rejects 202 when callback URLs are unavailable', async () => {
+    mockForwarder.forward.mockResolvedValue({
+      kind: 'async_accepted',
+      duration: 50,
+    });
+
+    const handler = createForwardHandler(
+      () => mockClient as any,
+      mockForwarder as any,
+      false
+    );
+
+    await handler(createHook({ ackUrl: undefined, nackUrl: undefined }), emptyQueue);
+
+    expect(mockClient.sendAck).toHaveBeenCalledWith(
+      'hook-123',
+      false,
+      'Forward target returned 202 but async callback URLs are unavailable'
+    );
+  });
+
   it('sends negative ack on failed forward', async () => {
     mockForwarder.forward.mockResolvedValue({
-      success: false,
+      kind: 'failure',
       statusCode: 500,
       error: 'Internal Server Error',
       duration: 100,
@@ -147,8 +189,7 @@ describe('createForwardHandler', () => {
 
   it('does not send ack when request was aborted', async () => {
     mockForwarder.forward.mockResolvedValue({
-      success: false,
-      aborted: true,
+      kind: 'aborted',
       error: 'Request aborted',
       duration: 5000,
     });
@@ -164,11 +205,11 @@ describe('createForwardHandler', () => {
     expect(mockClient.sendAck).not.toHaveBeenCalled();
   });
 
-  it('sends negative ack with default message when error is undefined', async () => {
+  it('sends negative ack with returned error message', async () => {
     mockForwarder.forward.mockResolvedValue({
-      success: false,
+      kind: 'failure',
       statusCode: 502,
-      error: undefined,
+      error: 'Forward failed',
       duration: 100,
     });
 
@@ -185,7 +226,7 @@ describe('createForwardHandler', () => {
 
   it('logs verbose output when verbose flag is true', async () => {
     mockForwarder.forward.mockResolvedValue({
-      success: true,
+      kind: 'sync_success',
       statusCode: 200,
       duration: 50,
     });
@@ -210,7 +251,7 @@ describe('createForwardHandler', () => {
 
   it('logs Posthook-* headers in verbose mode when present', async () => {
     mockForwarder.forward.mockResolvedValue({
-      success: true,
+      kind: 'sync_success',
       statusCode: 200,
       duration: 50,
     });
@@ -245,7 +286,7 @@ describe('createForwardHandler', () => {
 
   it('omits Posthook-* headers in verbose mode when absent', async () => {
     mockForwarder.forward.mockResolvedValue({
-      success: true,
+      kind: 'sync_success',
       statusCode: 200,
       duration: 50,
     });
@@ -271,7 +312,7 @@ describe('createForwardHandler', () => {
 
   it('handles hook without forwardRequest in verbose mode gracefully', async () => {
     mockForwarder.forward.mockResolvedValue({
-      success: true,
+      kind: 'sync_success',
       statusCode: 200,
       duration: 50,
     });

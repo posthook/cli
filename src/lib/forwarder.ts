@@ -1,13 +1,28 @@
 import { debugLog } from './debug.js';
 import type { HookMessage } from '../types.js';
 
-export interface ForwardResult {
-  success: boolean;
-  statusCode?: number;
-  error?: string;
-  duration: number; // milliseconds
-  aborted?: boolean; // True if request was aborted (e.g., server ack timeout)
-}
+export type ForwardResult =
+  | {
+      kind: 'sync_success';
+      statusCode: number;
+      duration: number;
+    }
+  | {
+      kind: 'async_accepted';
+      duration: number;
+      asyncTimeout?: number;
+    }
+  | {
+      kind: 'failure';
+      duration: number;
+      error: string;
+      statusCode?: number;
+    }
+  | {
+      kind: 'aborted';
+      duration: number;
+      error: string;
+    };
 
 export class HttpForwarder {
   private baseUrl: string;
@@ -47,7 +62,7 @@ export class HttpForwarder {
     if (!hook.forwardRequest) {
       debugLog('Forward request - missing forwardRequest', { hook });
       return {
-        success: false,
+        kind: 'failure',
         error: 'No forward request data available',
         duration: Date.now() - startTime,
       };
@@ -87,6 +102,14 @@ export class HttpForwarder {
         headers['Posthook-Signature'] = posthookSignature;
       }
 
+      if (hook.ackUrl) {
+        headers['Posthook-Ack-URL'] = hook.ackUrl;
+      }
+
+      if (hook.nackUrl) {
+        headers['Posthook-Nack-URL'] = hook.nackUrl;
+      }
+
       const response = await fetch(url, {
         method: 'POST',
         headers,
@@ -96,19 +119,27 @@ export class HttpForwarder {
 
       this.pendingRequests.delete(key);
       const duration = Date.now() - startTime;
+      const asyncTimeoutHeader = response.headers.get('Posthook-Async-Timeout');
+      const parsedTimeout = asyncTimeoutHeader ? Number.parseInt(asyncTimeoutHeader, 10) : undefined;
 
-      // Consider 2xx responses as success
+      if (response.status === 202) {
+        return {
+          kind: 'async_accepted',
+          duration,
+          asyncTimeout: Number.isFinite(parsedTimeout) && parsedTimeout && parsedTimeout > 0 ? parsedTimeout : undefined,
+        };
+      }
+
       if (response.ok) {
         return {
-          success: true,
+          kind: 'sync_success',
           statusCode: response.status,
           duration,
         };
       }
 
-      // Non-2xx response
       return {
-        success: false,
+        kind: 'failure',
         statusCode: response.status,
         error: `HTTP ${response.status} ${response.statusText}`,
         duration,
@@ -121,10 +152,9 @@ export class HttpForwarder {
       if (error.name === 'AbortError') {
         debugLog('Forward request - aborted', { hookId: hook.id });
         return {
-          success: false,
+          kind: 'aborted',
           error: 'Request aborted (server timeout)',
           duration: Date.now() - startTime,
-          aborted: true,
         };
       }
 
@@ -152,7 +182,7 @@ export class HttpForwarder {
       debugLog('Forward request - fetch error', { error: errorMessage, cause: error.cause });
 
       return {
-        success: false,
+        kind: 'failure',
         error: errorMessage,
         duration: Date.now() - startTime,
       };

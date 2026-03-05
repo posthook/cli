@@ -1,6 +1,6 @@
 {
   "name": "posthook",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "description": "Posthook CLI - Manage projects and receive webhook deliveries locally",
   "type": "module",
   "bin": {

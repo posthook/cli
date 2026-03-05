@@ -117,6 +117,7 @@ export type MessageType =
   | 'ping'
   | 'pong'
   | 'ack'
+  | 'async_ack'
   | 'ack_timeout'
   | 'closing'
   | 'error';
@@ -152,6 +153,8 @@ export interface HookMessage extends BaseMessage {
   createdAt: string;    // When the hook was created
   attempt: number;
   maxAttempts: number;  // Maximum attempts (min_retries + 1)
+  ackUrl?: string;
+  nackUrl?: string;
   forwardRequest?: ForwardRequest;  // Pre-computed HTTP request for forward mode
 }
 
@@ -183,9 +186,19 @@ export interface AckMessage {
   hookId: string;
   success: boolean;
   error?: string;
+  async?: boolean;
+  timeout?: number;
 }
 
-export type ServerMessage = ConnectedMessage | HookMessage | PingMessage | ClosingMessage | ErrorMessage | AckTimeoutMessage;
+export interface AsyncAckMessage extends BaseMessage {
+  type: 'async_ack';
+  hookId: string;
+  ackUrl: string;
+  nackUrl: string;
+  deadline: string;
+}
+
+export type ServerMessage = ConnectedMessage | HookMessage | PingMessage | ClosingMessage | ErrorMessage | AckTimeoutMessage | AsyncAckMessage;
 
 // Queue state for tracking pending hooks
 export interface QueueState {

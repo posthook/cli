@@ -202,22 +202,35 @@ export function createForwardHandler(
     // Forward to the local endpoint
     const result = await forwarder.forward(hook);
 
-    // If request was aborted (server timeout), don't send ack - server already moved on
-    if (result.aborted) {
-      console.log(`    ${chalk.yellow('⏱')} ${result.error} (${result.duration}ms)`);
-      return;
-    }
-
     const client = getClient();
-    if (result.success) {
-      // Success - send positive ack
-      client.sendAck(hook.id, true);
-      console.log(`    ${chalk.green('✓')} ${result.statusCode} (${result.duration}ms)`);
-    } else {
-      // Failed - send negative ack so it will retry
-      client.sendAck(hook.id, false, result.error || 'Forward failed');
-      const statusInfo = result.statusCode ? `${result.statusCode} ` : '';
-      console.log(`    ${chalk.red('✗')} ${statusInfo}${result.error} (${result.duration}ms)`);
+    switch (result.kind) {
+      case 'aborted':
+        console.log(`    ${chalk.yellow('⏱')} ${result.error} (${result.duration}ms)`);
+        return;
+
+      case 'async_accepted':
+        if (!hook.ackUrl || !hook.nackUrl) {
+          client.sendAck(hook.id, false, 'Forward target returned 202 but async callback URLs are unavailable');
+          console.log(`    ${chalk.red('✗')} 202 Async callbacks unavailable (${result.duration}ms)`);
+          return;
+        }
+
+        client.sendAck(hook.id, true, null, {
+          async: true,
+          timeout: result.asyncTimeout,
+        });
+        console.log(`    ${chalk.cyan('↻')} 202 accepted for async processing (${result.duration}ms)`);
+        return;
+
+      case 'sync_success':
+        client.sendAck(hook.id, true);
+        console.log(`    ${chalk.green('✓')} ${result.statusCode} (${result.duration}ms)`);
+        return;
+
+      case 'failure':
+        client.sendAck(hook.id, false, result.error);
+        console.log(`    ${chalk.red('✗')} ${result.statusCode ? `${result.statusCode} ` : ''}${result.error} (${result.duration}ms)`);
+        return;
     }
   };
 }

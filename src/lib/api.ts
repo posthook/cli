@@ -65,7 +65,7 @@ export async function getTicket(apiHost: string = DEFAULT_API_HOST, apiKey: stri
 
     clearTimeout(timeoutId);
 
-    if (response.ok) {
+    if (response.status === 200) {
       const data = await response.json();
       // API wraps response in { data: ... }
       return (data.data || data) as TicketResponse;
