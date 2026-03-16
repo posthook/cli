@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import chalk from 'chalk';
 import { formatDate, formatJson, createForwardHandler } from '../listen.js';
-import type { HookMessage, QueueState } from '../../types.js';
+import type { PosthookDelivery } from '@posthook/node';
 
 // Disable chalk colors for predictable test output
 chalk.level = 0;
@@ -79,31 +79,33 @@ describe('listen utilities', () => {
 });
 
 describe('createForwardHandler', () => {
-  const createHook = (overrides = {}): HookMessage => ({
-    type: 'hook',
-    id: 'hook-123',
+  const createDelivery = (overrides = {}): PosthookDelivery => ({
+    hookId: 'hook-123',
     path: '/webhooks/test',
     data: { test: true },
-    scheduledAt: '2024-01-01T00:00:00Z',
+    postAt: '2024-01-01T00:00:00Z',
+    postedAt: '',
     createdAt: '2024-01-01T00:00:00Z',
-    attempt: 1,
-    maxAttempts: 3,
-    forwardRequest: {
-      body: '{"test":true}',
-      signature: 'sig123',
-      authorization: 'Bearer token',
+    updatedAt: '',
+    timestamp: 0,
+    ws: {
+      attempt: 1,
+      maxAttempts: 3,
+      forwardRequest: {
+        body: '{"test":true}',
+        signature: 'sig123',
+        authorization: 'Bearer token',
+      },
     },
     ...overrides,
   });
 
-  const emptyQueue: QueueState = { length: 0, currentHook: null };
-
-  let mockClient: { sendAck: ReturnType<typeof vi.fn> };
+  let mockStream: { ack: ReturnType<typeof vi.fn>; accept: ReturnType<typeof vi.fn>; nack: ReturnType<typeof vi.fn> };
   let mockForwarder: { forward: ReturnType<typeof vi.fn>; abort: ReturnType<typeof vi.fn> };
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mockClient = { sendAck: vi.fn() };
+    mockStream = { ack: vi.fn(), accept: vi.fn(), nack: vi.fn() };
     mockForwarder = { forward: vi.fn(), abort: vi.fn() };
   });
 
@@ -115,15 +117,15 @@ describe('createForwardHandler', () => {
     });
 
     const handler = createForwardHandler(
-      () => mockClient as any,
+      mockStream as any,
       mockForwarder as any,
       false
     );
 
-    await handler(createHook(), emptyQueue);
+    await handler(createDelivery());
 
-    expect(mockForwarder.forward).toHaveBeenCalledWith(expect.objectContaining({ id: 'hook-123' }));
-    expect(mockClient.sendAck).toHaveBeenCalledWith('hook-123', true);
+    expect(mockForwarder.forward).toHaveBeenCalledWith(expect.objectContaining({ hookId: 'hook-123' }));
+    expect(mockStream.ack).toHaveBeenCalledWith('hook-123');
   });
 
   it('sends async ack when forward target returns 202', async () => {
@@ -134,17 +136,14 @@ describe('createForwardHandler', () => {
     });
 
     const handler = createForwardHandler(
-      () => mockClient as any,
+      mockStream as any,
       mockForwarder as any,
       false
     );
 
-    await handler(createHook({ ackUrl: 'https://api.posthook.io/ack', nackUrl: 'https://api.posthook.io/nack' }), emptyQueue);
+    await handler(createDelivery({ ackUrl: 'https://api.posthook.io/ack', nackUrl: 'https://api.posthook.io/nack' }));
 
-    expect(mockClient.sendAck).toHaveBeenCalledWith('hook-123', true, null, {
-      async: true,
-      timeout: 600,
-    });
+    expect(mockStream.accept).toHaveBeenCalledWith('hook-123', 600);
   });
 
   it('rejects 202 when callback URLs are unavailable', async () => {
@@ -154,16 +153,15 @@ describe('createForwardHandler', () => {
     });
 
     const handler = createForwardHandler(
-      () => mockClient as any,
+      mockStream as any,
       mockForwarder as any,
       false
     );
 
-    await handler(createHook({ ackUrl: undefined, nackUrl: undefined }), emptyQueue);
+    await handler(createDelivery({ ackUrl: undefined, nackUrl: undefined }));
 
-    expect(mockClient.sendAck).toHaveBeenCalledWith(
+    expect(mockStream.nack).toHaveBeenCalledWith(
       'hook-123',
-      false,
       'Forward target returned 202 but async callback URLs are unavailable'
     );
   });
@@ -177,14 +175,14 @@ describe('createForwardHandler', () => {
     });
 
     const handler = createForwardHandler(
-      () => mockClient as any,
+      mockStream as any,
       mockForwarder as any,
       false
     );
 
-    await handler(createHook(), emptyQueue);
+    await handler(createDelivery());
 
-    expect(mockClient.sendAck).toHaveBeenCalledWith('hook-123', false, 'Internal Server Error');
+    expect(mockStream.nack).toHaveBeenCalledWith('hook-123', 'Internal Server Error');
   });
 
   it('does not send ack when request was aborted', async () => {
@@ -195,14 +193,16 @@ describe('createForwardHandler', () => {
     });
 
     const handler = createForwardHandler(
-      () => mockClient as any,
+      mockStream as any,
       mockForwarder as any,
       false
     );
 
-    await handler(createHook(), emptyQueue);
+    await handler(createDelivery());
 
-    expect(mockClient.sendAck).not.toHaveBeenCalled();
+    expect(mockStream.ack).not.toHaveBeenCalled();
+    expect(mockStream.accept).not.toHaveBeenCalled();
+    expect(mockStream.nack).not.toHaveBeenCalled();
   });
 
   it('sends negative ack with returned error message', async () => {
@@ -214,14 +214,14 @@ describe('createForwardHandler', () => {
     });
 
     const handler = createForwardHandler(
-      () => mockClient as any,
+      mockStream as any,
       mockForwarder as any,
       false
     );
 
-    await handler(createHook(), emptyQueue);
+    await handler(createDelivery());
 
-    expect(mockClient.sendAck).toHaveBeenCalledWith('hook-123', false, 'Forward failed');
+    expect(mockStream.nack).toHaveBeenCalledWith('hook-123', 'Forward failed');
   });
 
   it('logs verbose output when verbose flag is true', async () => {
@@ -234,12 +234,12 @@ describe('createForwardHandler', () => {
     const consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
 
     const handler = createForwardHandler(
-      () => mockClient as any,
+      mockStream as any,
       mockForwarder as any,
       true // verbose mode
     );
 
-    await handler(createHook(), emptyQueue);
+    await handler(createDelivery());
 
     // Check that verbose logging occurred (headers and body)
     const allOutput = consoleSpy.mock.calls.map(c => c[0]).join('\n');
@@ -259,22 +259,26 @@ describe('createForwardHandler', () => {
     const consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
 
     const handler = createForwardHandler(
-      () => mockClient as any,
+      mockStream as any,
       mockForwarder as any,
       true
     );
 
-    const hook = createHook({
-      forwardRequest: {
-        body: '{"test":true}',
-        signature: 'sig123',
-        posthookId: 'hook-789',
-        posthookTimestamp: '1706745600',
-        posthookSignature: 'v1=abcdef',
+    const delivery = createDelivery({
+      ws: {
+        attempt: 1,
+        maxAttempts: 3,
+        forwardRequest: {
+          body: '{"test":true}',
+          signature: 'sig123',
+          posthookId: 'hook-789',
+          posthookTimestamp: '1706745600',
+          posthookSignature: 'v1=abcdef',
+        },
       },
     });
 
-    await handler(hook, emptyQueue);
+    await handler(delivery);
 
     const allOutput = consoleSpy.mock.calls.map(c => c[0]).join('\n');
     expect(allOutput).toContain('Posthook-Id: hook-789');
@@ -294,13 +298,13 @@ describe('createForwardHandler', () => {
     const consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
 
     const handler = createForwardHandler(
-      () => mockClient as any,
+      mockStream as any,
       mockForwarder as any,
       true
     );
 
-    // Default createHook() has no posthook* fields
-    await handler(createHook(), emptyQueue);
+    // Default createDelivery() has posthook fields - override with a forwardRequest without them
+    await handler(createDelivery());
 
     const allOutput = consoleSpy.mock.calls.map(c => c[0]).join('\n');
     expect(allOutput).not.toContain('Posthook-Id');
@@ -310,7 +314,7 @@ describe('createForwardHandler', () => {
     consoleSpy.mockRestore();
   });
 
-  it('handles hook without forwardRequest in verbose mode gracefully', async () => {
+  it('handles delivery without forwardRequest in verbose mode gracefully', async () => {
     mockForwarder.forward.mockResolvedValue({
       kind: 'sync_success',
       statusCode: 200,
@@ -320,13 +324,13 @@ describe('createForwardHandler', () => {
     const consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
 
     const handler = createForwardHandler(
-      () => mockClient as any,
+      mockStream as any,
       mockForwarder as any,
       true
     );
 
-    const hookWithoutForwardRequest = createHook({ forwardRequest: undefined });
-    await handler(hookWithoutForwardRequest, emptyQueue);
+    const deliveryWithoutForwardRequest = createDelivery({ ws: { attempt: 1, maxAttempts: 3 } });
+    await handler(deliveryWithoutForwardRequest);
 
     // Should not throw, verbose output just won't include headers/body
     expect(mockForwarder.forward).toHaveBeenCalled();

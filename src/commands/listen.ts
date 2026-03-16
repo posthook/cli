@@ -1,10 +1,11 @@
 import chalk from 'chalk';
-import { WebSocketClient } from '../lib/websocket.js';
+import { Posthook, WebSocketError, AuthenticationError, ForbiddenError } from '@posthook/node';
+import type { PosthookDelivery, Stream } from '@posthook/node';
 import { HttpForwarder } from '../lib/forwarder.js';
 import { promptHookAction, type HookActionPrompt } from '../prompts/hookAction.js';
 import { loadConfig } from '../lib/config.js';
 import { initDebugLog, debugLog } from '../lib/debug.js';
-import type { ListenOptions, ConnectedMessage, HookMessage, HookAction, QueueState } from '../types.js';
+import type { ListenOptions, HookAction } from '../types.js';
 
 export async function listen(options: ListenOptions = {}): Promise<void> {
   const config = loadConfig();
@@ -50,86 +51,175 @@ export async function listen(options: ListenOptions = {}): Promise<void> {
     console.log(chalk.cyan('\n  Posthook Listener (Beta)\n'));
   }
 
-  let isProcessing = false;
-  let activePrompt: HookActionPrompt | null = null;
-  let currentMaxAttempts: number = 0;
-
   // Create forwarder if in forward mode
   const forwarder = forwardUrl ? new HttpForwarder(forwardUrl) : null;
 
-  // Declare client variable first so handlers can reference it via closure
-  let client: WebSocketClient;
+  // State for interactive mode
+  let activePrompt: HookActionPrompt | null = null;
+  let currentMaxAttempts = 0;
+  let currentHookId: string | null = null;
+  let pendingCount = 0;
+  const queuedHookIds = new Set<string>();
 
-  client = new WebSocketClient({
-    apiKey,
-    apiHost,
-    forwardMode: isForwardMode,
+  const client = new Posthook(apiKey, { baseURL: apiHost });
 
-    onConnected: (msg: ConnectedMessage) => {
-      console.log(`  ${chalk.bold('Project:')} ${msg.projectName || 'Unknown'}`);
-      if (isForwardMode) {
-        console.log(`  ${chalk.bold('Forward:')} ${forwardUrl}`);
-      }
-      console.log(`  ${chalk.bold('Status:')}  ${chalk.green('● Connected')}\n`);
-      console.log(chalk.gray('  Waiting for hooks... (Ctrl+C to quit)\n'));
-    },
-
-    onDisconnected: (_code: number, _reason?: string) => {
-      if (!isProcessing) {
-        console.log(`\n  ${chalk.bold('Status:')}  ${chalk.yellow('○ Disconnected')}`);
-      }
-    },
-
-    onQueueChanged: (queueState: QueueState) => {
-      // Update the active prompt's queue count display (interactive mode only)
-      if (activePrompt) {
-        activePrompt.updateQueueCount(queueState.length);
-      }
-    },
-
-    onAckTimeout: (hookId: string, attempt: number) => {
-      if (isForwardMode && forwarder) {
-        // Forward mode: abort the pending HTTP request for this specific attempt
-        forwarder.abort(hookId, attempt);
-      } else if (currentMaxAttempts > 0 && attempt >= currentMaxAttempts) {
-        // Interactive mode: check if this was the final attempt
-        // Final attempt timed out - hook is exhausted, cancel the prompt
-        if (activePrompt) {
-          activePrompt.cancel('hook_exhausted');
+  let stream: Stream;
+  try {
+    stream = await client.hooks.stream({
+      forwardMode: isForwardMode,
+      onConnected: (info) => {
+        console.log(`  ${chalk.bold('Project:')} ${info.projectName || 'Unknown'}`);
+        if (isForwardMode) {
+          console.log(`  ${chalk.bold('Forward:')} ${forwardUrl}`);
         }
-      }
-    },
-
-    onAttemptUpdated: (hook: HookMessage) => {
-      // Interactive mode only: update the prompt
-      if (activePrompt) {
-        activePrompt.updateAttempt(hook.attempt, hook.maxAttempts);
-      }
-    },
-
-    onHook: isForwardMode
-      ? createForwardHandler(() => client, forwarder!, options.verbose ?? false)
-      : createInteractiveHandler(
-          () => client,
-          (prompt) => { activePrompt = prompt; },
-          (max) => { currentMaxAttempts = max; },
-          (val) => { isProcessing = val; }
-        )
-  });
+        console.log(`  ${chalk.bold('Status:')}  ${chalk.green('● Connected')}\n`);
+        console.log(chalk.gray('  Waiting for hooks... (Ctrl+C to quit)\n'));
+      },
+      onDisconnected: () => {
+        if (!activePrompt) {
+          console.log(`\n  ${chalk.bold('Status:')}  ${chalk.yellow('○ Disconnected')}`);
+        }
+      },
+      onReconnecting: (attempt) => {
+        const delay = Math.min(1000 * Math.pow(2, attempt - 1), 30000);
+        console.log(chalk.yellow(`\n  Reconnecting in ${delay / 1000}s... (attempt ${attempt})`));
+      },
+      onAckTimeout: (hookId, attempt) => {
+        if (isForwardMode && forwarder) {
+          // Forward mode: abort the pending HTTP request for this specific attempt
+          forwarder.abort(hookId, attempt);
+        } else if (currentMaxAttempts > 0 && attempt >= currentMaxAttempts) {
+          // Interactive mode: final attempt timed out - hook is exhausted
+          if (activePrompt) {
+            activePrompt.cancel('hook_exhausted');
+          }
+        }
+      },
+      onDelivery: isForwardMode ? undefined : (delivery) => {
+        if (currentHookId && delivery.hookId === currentHookId) {
+          // Same hook retried (ack timeout elapsed) — update prompt in place, don't queue
+          if (activePrompt) {
+            activePrompt.updateAttempt(delivery.ws?.attempt ?? 1, delivery.ws?.maxAttempts);
+            currentMaxAttempts = delivery.ws?.maxAttempts ?? currentMaxAttempts;
+          }
+          return false;
+        }
+        // Retry of a hook already waiting in the queue — suppress duplicate
+        if (queuedHookIds.has(delivery.hookId)) {
+          return false;
+        }
+        // Different hook — track queue depth so prompt shows "[N waiting]"
+        if (activePrompt) {
+          pendingCount++;
+          activePrompt.updateQueueCount(pendingCount);
+        }
+        queuedHookIds.add(delivery.hookId);
+        return; // allow delivery into iterator queue
+      },
+    });
+  } catch (err) {
+    if (err instanceof AuthenticationError || err instanceof ForbiddenError || err instanceof WebSocketError) {
+      console.error(chalk.red('\n  Authentication failed:'), (err as Error).message);
+    } else {
+      console.error(chalk.red('\n  Connection failed:'), (err as Error).message);
+    }
+    process.exit(1);
+  }
 
   // Handle graceful shutdown
-  process.on('SIGINT', () => {
+  let userClosed = false;
+
+  process.once('SIGINT', () => {
+    userClosed = true;
     console.log(chalk.yellow('\n\n  Disconnecting...'));
-    client.close();
+    stream.close();
     setTimeout(() => process.exit(0), 100);
   });
 
-  process.on('SIGTERM', () => {
-    client.close();
+  process.once('SIGTERM', () => {
+    userClosed = true;
+    stream.close();
     setTimeout(() => process.exit(0), 100);
   });
 
-  await client.connect();
+  if (isForwardMode) {
+    const forwardHandler = createForwardHandler(stream, forwarder!, options.verbose ?? false);
+    for await (const delivery of stream) {
+      // Fire and forget - process forwards in parallel
+      forwardHandler(delivery).catch(err => {
+        console.error(chalk.red('Error processing hook:'), (err as Error).message);
+      });
+    }
+  } else {
+    for await (const delivery of stream) {
+      // Decrement pending count (this delivery was counted when it arrived via onDelivery)
+      if (pendingCount > 0) pendingCount--;
+      queuedHookIds.delete(delivery.hookId);
+      currentHookId = delivery.hookId;
+      currentMaxAttempts = delivery.ws?.maxAttempts ?? 0;
+
+      // Display hook header
+      console.log(chalk.gray('  ' + '─'.repeat(45)));
+      console.log(chalk.bold('  INCOMING HOOK') + chalk.gray(`        ${new Date().toLocaleTimeString()}`));
+      console.log(chalk.gray('  ' + '─'.repeat(45)));
+      console.log();
+
+      // Display hook details
+      console.log(`  ${chalk.bold('Hook ID:')}    ${chalk.gray(delivery.hookId)}`);
+      console.log(`  ${chalk.bold('Path:')}        ${delivery.path || '/'}`);
+      console.log(`  ${chalk.bold('Created:')}    ${formatDate(delivery.createdAt)}`);
+      console.log(`  ${chalk.bold('Scheduled:')}  ${formatDate(delivery.postAt)}`);
+      console.log();
+
+      // Display payload data
+      console.log(`  ${chalk.bold('Data:')}`);
+      console.log(formatJson(delivery.data, '    '));
+      console.log();
+
+      // Prompt for action
+      const attempt = delivery.ws?.attempt ?? 1;
+      const maxAttempts = delivery.ws?.maxAttempts ?? 0;
+      activePrompt = promptHookAction(attempt, pendingCount, maxAttempts);
+      const action: HookAction = await activePrompt.promise;
+      activePrompt = null;
+      currentHookId = null;
+
+      switch (action) {
+        case 'accept':
+          stream.ack(delivery.hookId);
+          console.log(chalk.green('\n  ✓ Accepted — Hook marked as delivered\n'));
+          break;
+
+        case 'fail':
+          stream.nack(delivery.hookId, 'Manually rejected');
+          console.log(chalk.red('\n  ✗ Failed — Hook will retry\n'));
+          break;
+
+        case 'skip':
+          // Don't send ack - server will timeout and retry
+          console.log(chalk.yellow('\n  ⏭ Skipped — Server will retry\n'));
+          break;
+
+        case 'server_timeout':
+          // Server already timed out - just acknowledge and move on
+          console.log(chalk.yellow('\n  ⏱ Server timed out — Hook will retry\n'));
+          break;
+
+        case 'hook_exhausted':
+          // Final attempt timed out - message already shown by cancel()
+          console.log();  // Just add spacing
+          break;
+      }
+
+      console.log(chalk.gray('  Waiting for hooks...\n'));
+    }
+  }
+
+  // Stream ended (either user closed or reconnects exhausted)
+  if (!userClosed) {
+    console.error(chalk.red('\n  Connection lost. Max reconnect attempts reached. Exiting.'));
+    process.exit(1);
+  }
 }
 
 /** Format ISO date string for display */
@@ -164,155 +254,72 @@ export function formatJson(data: unknown, indent: string = '  '): string {
 
 /** Create handler for forward mode - automatically forwards hooks to HTTP endpoint */
 export function createForwardHandler(
-  getClient: () => WebSocketClient,
+  stream: Stream,
   forwarder: HttpForwarder,
   verbose: boolean
-): (hook: HookMessage, queueState: QueueState) => Promise<void> {
-  return async (hook: HookMessage, _queueState: QueueState) => {
+): (delivery: PosthookDelivery) => Promise<void> {
+  return async (delivery: PosthookDelivery) => {
     const timestamp = chalk.gray(new Date().toLocaleTimeString());
-    const attemptInfo = chalk.gray(`[${hook.attempt}/${hook.maxAttempts}]`);
-    const hookId = chalk.gray(hook.id);
+    const attempt = delivery.ws?.attempt ?? 1;
+    const maxAttempts = delivery.ws?.maxAttempts ?? 1;
+    const attemptInfo = chalk.gray(`[${attempt}/${maxAttempts}]`);
+    const hookId = chalk.gray(delivery.hookId);
 
     // Log the incoming hook
-    console.log(`  ${chalk.bold('→')} ${hook.path} ${attemptInfo} ${hookId} ${timestamp}`);
+    console.log(`  ${chalk.bold('→')} ${delivery.path} ${attemptInfo} ${hookId} ${timestamp}`);
 
     // Verbose mode: show full headers and body
-    if (verbose && hook.forwardRequest) {
+    if (verbose && delivery.ws?.forwardRequest) {
+      const fwd = delivery.ws.forwardRequest;
       console.log(chalk.gray('    Headers:'));
       console.log(chalk.gray('      Content-Type: application/json'));
-      if (hook.forwardRequest.signature) {
-        console.log(chalk.gray(`      X-Ph-Signature: ${hook.forwardRequest.signature}`));
+      if (fwd.signature) {
+        console.log(chalk.gray(`      X-Ph-Signature: ${fwd.signature}`));
       }
-      if (hook.forwardRequest.authorization) {
-        console.log(chalk.gray(`      Authorization: ${hook.forwardRequest.authorization}`));
+      if (fwd.authorization) {
+        console.log(chalk.gray(`      Authorization: ${fwd.authorization}`));
       }
-      if (hook.forwardRequest.posthookId) {
-        console.log(chalk.gray(`      Posthook-Id: ${hook.forwardRequest.posthookId}`));
+      if (fwd.posthookId) {
+        console.log(chalk.gray(`      Posthook-Id: ${fwd.posthookId}`));
       }
-      if (hook.forwardRequest.posthookTimestamp) {
-        console.log(chalk.gray(`      Posthook-Timestamp: ${hook.forwardRequest.posthookTimestamp}`));
+      if (fwd.posthookTimestamp) {
+        console.log(chalk.gray(`      Posthook-Timestamp: ${fwd.posthookTimestamp}`));
       }
-      if (hook.forwardRequest.posthookSignature) {
-        console.log(chalk.gray(`      Posthook-Signature: ${hook.forwardRequest.posthookSignature}`));
+      if (fwd.posthookSignature) {
+        console.log(chalk.gray(`      Posthook-Signature: ${fwd.posthookSignature}`));
       }
       console.log(chalk.gray('    Body:'));
-      console.log(formatJson(hook.forwardRequest.body, '      '));
+      console.log(formatJson(fwd.body, '      '));
     }
 
     // Forward to the local endpoint
-    const result = await forwarder.forward(hook);
+    const result = await forwarder.forward(delivery);
 
-    const client = getClient();
     switch (result.kind) {
       case 'aborted':
         console.log(`    ${chalk.yellow('⏱')} ${result.error} (${result.duration}ms)`);
         return;
 
       case 'async_accepted':
-        if (!hook.ackUrl || !hook.nackUrl) {
-          client.sendAck(hook.id, false, 'Forward target returned 202 but async callback URLs are unavailable');
+        if (!delivery.ackUrl || !delivery.nackUrl) {
+          stream.nack(delivery.hookId, 'Forward target returned 202 but async callback URLs are unavailable');
           console.log(`    ${chalk.red('✗')} 202 Async callbacks unavailable (${result.duration}ms)`);
           return;
         }
 
-        client.sendAck(hook.id, true, null, {
-          async: true,
-          timeout: result.asyncTimeout,
-        });
+        stream.accept(delivery.hookId, result.asyncTimeout ?? 0);
         console.log(`    ${chalk.cyan('↻')} 202 accepted for async processing (${result.duration}ms)`);
         return;
 
       case 'sync_success':
-        client.sendAck(hook.id, true);
+        stream.ack(delivery.hookId);
         console.log(`    ${chalk.green('✓')} ${result.statusCode} (${result.duration}ms)`);
         return;
 
       case 'failure':
-        client.sendAck(hook.id, false, result.error);
+        stream.nack(delivery.hookId, result.error);
         console.log(`    ${chalk.red('✗')} ${result.statusCode ? `${result.statusCode} ` : ''}${result.error} (${result.duration}ms)`);
         return;
-    }
-  };
-}
-
-/** Create handler for interactive mode - prompts user for each hook */
-function createInteractiveHandler(
-  getClient: () => WebSocketClient,
-  setActivePrompt: (prompt: HookActionPrompt | null) => void,
-  setCurrentMaxAttempts: (max: number) => void,
-  setIsProcessing: (val: boolean) => void
-): (hook: HookMessage, queueState: QueueState) => Promise<void> {
-  return async (hook: HookMessage, queueState: QueueState) => {
-    setIsProcessing(true);
-    setCurrentMaxAttempts(hook.maxAttempts);
-
-    // Display hook header with queue status
-    console.log(chalk.gray('  ' + '─'.repeat(45)));
-    const queueInfo = queueState.length > 0
-      ? chalk.cyan(` [${queueState.length} waiting]`)
-      : '';
-    console.log(chalk.bold('  INCOMING HOOK') + queueInfo + chalk.gray(`        ${new Date().toLocaleTimeString()}`));
-    console.log(chalk.gray('  ' + '─'.repeat(45)));
-    console.log();
-
-    // Display hook details (Attempt is shown in the prompt and updates live)
-    console.log(`  ${chalk.bold('Hook ID:')}    ${chalk.gray(hook.id)}`);
-    console.log(`  ${chalk.bold('Path:')}        ${hook.path || '/'}`);
-    console.log(`  ${chalk.bold('Created:')}    ${formatDate(hook.createdAt)}`);
-    console.log(`  ${chalk.bold('Scheduled:')}  ${formatDate(hook.scheduledAt)}`);
-    console.log();
-
-    // Display payload data
-    console.log(`  ${chalk.bold('Data:')}`);
-    console.log(formatJson(hook.data, '    '));
-    console.log();
-
-    // Prompt for action with live attempt and queue count updates
-    const activePrompt = promptHookAction(hook.attempt, queueState.length, hook.maxAttempts);
-    setActivePrompt(activePrompt);
-    const action: HookAction = await activePrompt.promise;
-    setActivePrompt(null);
-
-    const client = getClient();
-
-    // Get the current hook (may have been updated with a new attempt)
-    const currentHook = client.getCurrentHook();
-    const hookId = currentHook?.id || hook.id;
-
-    switch (action) {
-      case 'accept':
-        client.sendAck(hookId, true);
-        console.log(chalk.green('\n  ✓ Accepted — Hook marked as delivered\n'));
-        break;
-
-      case 'fail':
-        client.sendAck(hookId, false, 'Manually rejected');
-        console.log(chalk.red('\n  ✗ Failed — Hook will retry\n'));
-        break;
-
-      case 'skip':
-        // Don't send ack - server will timeout and retry
-        console.log(chalk.yellow('\n  ⏭ Skipped — Server will retry\n'));
-        break;
-
-      case 'server_timeout':
-        // Server already timed out - just acknowledge and move on
-        console.log(chalk.yellow('\n  ⏱ Server timed out — Hook will retry\n'));
-        break;
-
-      case 'hook_exhausted':
-        // Final attempt timed out - message already shown by cancel()
-        console.log();  // Just add spacing
-        break;
-    }
-
-    // Show status based on queue state
-    const currentQueueState = client.getQueueState();
-    if (currentQueueState.length > 0) {
-      console.log(chalk.cyan(`  Processing next hook... (${currentQueueState.length} remaining)\n`));
-    } else {
-      console.log(chalk.gray('  Waiting for hooks...\n'));
-      setIsProcessing(false);
     }
   };
 }

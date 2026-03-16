@@ -61,20 +61,17 @@ When a hook arrives, you'll be prompted to:
 Automatically forward hooks to a local HTTP endpoint:
 
 ```bash
-posthook listen --forward http://localhost:3000/webhooks
+posthook listen --forward http://localhost:3000
 ```
 
-Hooks are forwarded as POST requests identical to how Posthook would deliver them in production, including:
-- `Content-Type: application/json`
-- `X-Ph-Signature: <hmac-signature>`
-- `Authorization: <if configured>`
+The `--forward` flag takes a **base URL** — the hook's path is appended automatically. For example, a hook with path `/webhooks/order` is forwarded to `http://localhost:3000/webhooks/order`.
 
-This lets you test your webhook handlers locally with the exact same request format you'll receive in production.
+Hooks are forwarded as POST requests identical to how Posthook would deliver them in production, including all signature headers (`Posthook-Signature`, `Posthook-Id`, `Posthook-Timestamp`, `X-Ph-Signature`).
 
 Use `--verbose` to see full request headers and body:
 
 ```bash
-posthook listen --forward http://localhost:3000/webhooks --verbose
+posthook listen --forward http://localhost:3000 --verbose
 ```
 
 ## Commands
@@ -145,10 +142,10 @@ Sensitive fields (`data`, `body`, `authorization`, `signature`) are automaticall
 posthook listen
 
 # Forward to local Express server
-posthook listen --forward http://localhost:3000/api/webhooks
+posthook listen --forward http://localhost:3000
 
 # Forward with verbose output
-posthook listen -f http://localhost:8080/hooks -v
+posthook listen -f http://localhost:8080 -v
 
 # Use specific API key without storing it
 posthook listen --api-key abc123...
@@ -189,6 +186,13 @@ posthook listen --api-host http://localhost:8080
 |------|-------------|
 | 0 | Clean exit (Ctrl+C) |
 | 1 | Authentication failure or max reconnect attempts |
+
+## Resources
+
+- [Documentation](https://docs.posthook.io) — guides, concepts, and patterns
+- [CLI Reference](https://docs.posthook.io/reference/cli) — full command documentation
+- [Local Development](https://docs.posthook.io/essentials/local-development) — using the CLI during development
+- [Quickstart](https://docs.posthook.io/quickstart) — get started in under 2 minutes
 
 ## License
 

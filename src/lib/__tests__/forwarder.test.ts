@@ -18,24 +18,28 @@ describe('HttpForwarder', () => {
     vi.unstubAllGlobals();
   });
 
-  const createHook = (overrides = {}) => ({
-    type: 'hook' as const,
-    id: 'hook-123',
+  const createDelivery = (overrides = {}) => ({
+    hookId: 'hook-123',
     path: '/webhooks',
     data: { test: true },
-    scheduledAt: '2024-01-01T00:00:00Z',
+    postAt: '2024-01-01T00:00:00Z',
+    postedAt: '',
     createdAt: '2024-01-01T00:00:00Z',
-    attempt: 1,
-    maxAttempts: 3,
+    updatedAt: '',
+    timestamp: 0,
     ackUrl: 'https://api.posthook.io/v1/hooks/hook-123/ack?token=abc',
     nackUrl: 'https://api.posthook.io/v1/hooks/hook-123/nack?token=abc',
-    forwardRequest: {
-      body: '{"test":true}',
-      signature: 'abc123',
-      authorization: 'Bearer token',
-      posthookId: 'hook-456',
-      posthookTimestamp: '1706745600',
-      posthookSignature: 'v1=a1b2c3d4',
+    ws: {
+      attempt: 1,
+      maxAttempts: 3,
+      forwardRequest: {
+        body: '{"test":true}',
+        signature: 'abc123',
+        authorization: 'Bearer token',
+        posthookId: 'hook-456',
+        posthookTimestamp: '1706745600',
+        posthookSignature: 'v1=a1b2c3d4',
+      },
     },
     ...overrides,
   });
@@ -50,9 +54,9 @@ describe('HttpForwarder', () => {
 
       const { HttpForwarder } = await import('../forwarder.js');
       const forwarder = new HttpForwarder('http://localhost:3000');
-      const hook = createHook();
+      const delivery = createDelivery();
 
-      await forwarder.forward(hook);
+      await forwarder.forward(delivery);
 
       expect(mockFetch).toHaveBeenCalledWith(
         'http://localhost:3000/webhooks',
@@ -80,7 +84,7 @@ describe('HttpForwarder', () => {
 
       const { HttpForwarder } = await import('../forwarder.js');
       const forwarder = new HttpForwarder('http://localhost:3000');
-      const result = await forwarder.forward(createHook());
+      const result = await forwarder.forward(createDelivery());
 
       expect(result.kind).toBe('async_accepted');
       expect(result.asyncTimeout).toBe(600);
@@ -91,7 +95,7 @@ describe('HttpForwarder', () => {
       expect(headers['Posthook-Nack-URL']).toBe('https://api.posthook.io/v1/hooks/hook-123/nack?token=abc');
     });
 
-    it('omits async callback headers when hook has none', async () => {
+    it('omits async callback headers when delivery has none', async () => {
       mockFetch.mockResolvedValue({
         ok: true,
         status: 200,
@@ -100,7 +104,7 @@ describe('HttpForwarder', () => {
 
       const { HttpForwarder } = await import('../forwarder.js');
       const forwarder = new HttpForwarder('http://localhost:3000');
-      await forwarder.forward(createHook({
+      await forwarder.forward(createDelivery({
         ackUrl: undefined,
         nackUrl: undefined,
       }));
@@ -120,14 +124,18 @@ describe('HttpForwarder', () => {
 
       const { HttpForwarder } = await import('../forwarder.js');
       const forwarder = new HttpForwarder('http://localhost:3000');
-      const hook = createHook({
-        forwardRequest: {
-          body: '{}',
-          signature: undefined,
+      const delivery = createDelivery({
+        ws: {
+          attempt: 1,
+          maxAttempts: 3,
+          forwardRequest: {
+            body: '{}',
+            signature: undefined,
+          },
         },
       });
 
-      await forwarder.forward(hook);
+      await forwarder.forward(delivery);
 
       const callArgs = mockFetch.mock.calls[0];
       const headers = callArgs[1].headers;
@@ -143,9 +151,9 @@ describe('HttpForwarder', () => {
 
       const { HttpForwarder } = await import('../forwarder.js');
       const forwarder = new HttpForwarder('http://localhost:3000');
-      const hook = createHook();
+      const delivery = createDelivery();
 
-      await forwarder.forward(hook);
+      await forwarder.forward(delivery);
 
       const callArgs = mockFetch.mock.calls[0];
       const headers = callArgs[1].headers;
@@ -163,14 +171,18 @@ describe('HttpForwarder', () => {
 
       const { HttpForwarder } = await import('../forwarder.js');
       const forwarder = new HttpForwarder('http://localhost:3000');
-      const hook = createHook({
-        forwardRequest: {
-          body: '{}',
-          signature: 'sig',
+      const delivery = createDelivery({
+        ws: {
+          attempt: 1,
+          maxAttempts: 3,
+          forwardRequest: {
+            body: '{}',
+            signature: 'sig',
+          },
         },
       });
 
-      await forwarder.forward(hook);
+      await forwarder.forward(delivery);
 
       const callArgs = mockFetch.mock.calls[0];
       const headers = callArgs[1].headers;
@@ -188,15 +200,19 @@ describe('HttpForwarder', () => {
 
       const { HttpForwarder } = await import('../forwarder.js');
       const forwarder = new HttpForwarder('http://localhost:3000');
-      const hook = createHook({
-        forwardRequest: {
-          body: '{}',
-          signature: 'sig',
-          authorization: undefined,
+      const delivery = createDelivery({
+        ws: {
+          attempt: 1,
+          maxAttempts: 3,
+          forwardRequest: {
+            body: '{}',
+            signature: 'sig',
+            authorization: undefined,
+          },
         },
       });
 
-      await forwarder.forward(hook);
+      await forwarder.forward(delivery);
 
       const callArgs = mockFetch.mock.calls[0];
       const headers = callArgs[1].headers;
@@ -212,7 +228,7 @@ describe('HttpForwarder', () => {
 
       const { HttpForwarder } = await import('../forwarder.js');
       const forwarder = new HttpForwarder('http://localhost:3000');
-      const result = await forwarder.forward(createHook());
+      const result = await forwarder.forward(createDelivery());
 
       expect(result.kind).toBe('sync_success');
       expect(result.statusCode).toBe(201);
@@ -229,7 +245,7 @@ describe('HttpForwarder', () => {
 
       const { HttpForwarder } = await import('../forwarder.js');
       const forwarder = new HttpForwarder('http://localhost:3000');
-      const result = await forwarder.forward(createHook());
+      const result = await forwarder.forward(createDelivery());
 
       expect(result.kind).toBe('failure');
       expect(result.statusCode).toBe(500);
@@ -239,9 +255,9 @@ describe('HttpForwarder', () => {
     it('returns failure when forwardRequest is missing', async () => {
       const { HttpForwarder } = await import('../forwarder.js');
       const forwarder = new HttpForwarder('http://localhost:3000');
-      const hook = createHook({ forwardRequest: undefined });
+      const delivery = createDelivery({ ws: { attempt: 1, maxAttempts: 3 } });
 
-      const result = await forwarder.forward(hook);
+      const result = await forwarder.forward(delivery);
 
       expect(result.kind).toBe('failure');
       expect(result.error).toContain('No forward request data');
@@ -257,7 +273,7 @@ describe('HttpForwarder', () => {
 
       const { HttpForwarder } = await import('../forwarder.js');
       const forwarder = new HttpForwarder('http://localhost:3000/');
-      await forwarder.forward(createHook());
+      await forwarder.forward(createDelivery());
 
       expect(mockFetch).toHaveBeenCalledWith(
         'http://localhost:3000/webhooks',
@@ -272,7 +288,7 @@ describe('HttpForwarder', () => {
 
       const { HttpForwarder } = await import('../forwarder.js');
       const forwarder = new HttpForwarder('http://localhost:3000');
-      const result = await forwarder.forward(createHook());
+      const result = await forwarder.forward(createDelivery());
 
       expect(result.kind).toBe('failure');
       expect(result.error).toContain('Connection refused');
@@ -285,7 +301,7 @@ describe('HttpForwarder', () => {
 
       const { HttpForwarder } = await import('../forwarder.js');
       const forwarder = new HttpForwarder('http://localhost:3000');
-      const result = await forwarder.forward(createHook());
+      const result = await forwarder.forward(createDelivery());
 
       expect(result.kind).toBe('failure');
       expect(result.error).toContain('timed out');
@@ -306,10 +322,10 @@ describe('HttpForwarder', () => {
 
       const { HttpForwarder } = await import('../forwarder.js');
       const forwarder = new HttpForwarder('http://localhost:3000');
-      const hook = createHook();
+      const delivery = createDelivery();
 
-      const resultPromise = forwarder.forward(hook);
-      forwarder.abort(hook.id, hook.attempt);
+      const resultPromise = forwarder.forward(delivery);
+      forwarder.abort(delivery.hookId, delivery.ws.attempt);
 
       const result = await resultPromise;
 

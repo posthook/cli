@@ -1,6 +1,6 @@
 {
   "name": "posthook",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Posthook CLI - Manage projects and receive webhook deliveries locally",
   "type": "module",
   "bin": {
@@ -29,17 +29,16 @@
     "url": "https://github.com/posthook/cli/issues"
   },
   "dependencies": {
+    "@posthook/node": "^1.2.0",
     "@shopify/toml-patch": "^0.3.0",
     "chalk": "^5.3.0",
     "commander": "^12.0.0",
     "prompts": "^2.4.2",
-    "smol-toml": "^1.6.0",
-    "ws": "^8.16.0"
+    "smol-toml": "^1.6.0"
   },
   "devDependencies": {
     "@types/node": "^20.10.0",
     "@types/prompts": "^2.4.9",
-    "@types/ws": "^8.5.10",
     "@vitest/coverage-v8": "^4.0.15",
     "tsup": "^8.0.0",
     "typescript": "^5.3.0",
@@ -55,7 +54,9 @@
     "cli",
     "development",
     "tunnel",
-    "localhost"
+    "localhost",
+    "scheduling",
+    "local-development"
   ],
   "author": "Posthook <support@posthook.io>",
   "license": "MIT"

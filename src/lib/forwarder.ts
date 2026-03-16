@@ -1,5 +1,5 @@
 import { debugLog } from './debug.js';
-import type { HookMessage } from '../types.js';
+import type { PosthookDelivery } from '@posthook/node';
 
 export type ForwardResult =
   | {
@@ -49,18 +49,19 @@ export class HttpForwarder {
     }
   }
 
-  async forward(hook: HookMessage): Promise<ForwardResult> {
+  async forward(delivery: PosthookDelivery): Promise<ForwardResult> {
     const startTime = Date.now();
+    const fwd = delivery.ws?.forwardRequest;
 
     debugLog('Forward request - hook received', {
-      hookId: hook.id,
-      path: hook.path,
-      hasForwardRequest: !!hook.forwardRequest,
-      forwardRequestKeys: hook.forwardRequest ? Object.keys(hook.forwardRequest) : null,
+      hookId: delivery.hookId,
+      path: delivery.path,
+      hasForwardRequest: !!fwd,
+      forwardRequestKeys: fwd ? Object.keys(fwd) : null,
     });
 
-    if (!hook.forwardRequest) {
-      debugLog('Forward request - missing forwardRequest', { hook });
+    if (!fwd) {
+      debugLog('Forward request - missing forwardRequest', { delivery });
       return {
         kind: 'failure',
         error: 'No forward request data available',
@@ -68,11 +69,12 @@ export class HttpForwarder {
       };
     }
 
-    const { body, signature, authorization, posthookId, posthookTimestamp, posthookSignature } = hook.forwardRequest;
-    const url = `${this.baseUrl}${hook.path}`;
+    const { body, signature, authorization, posthookId, posthookTimestamp, posthookSignature } = fwd;
+    const url = `${this.baseUrl}${delivery.path}`;
 
     // Create AbortController for this request, keyed by hookId:attempt
-    const key = this.requestKey(hook.id, hook.attempt);
+    const attempt = delivery.ws?.attempt ?? 1;
+    const key = this.requestKey(delivery.hookId, attempt);
     const controller = new AbortController();
     this.pendingRequests.set(key, controller);
 
@@ -102,12 +104,12 @@ export class HttpForwarder {
         headers['Posthook-Signature'] = posthookSignature;
       }
 
-      if (hook.ackUrl) {
-        headers['Posthook-Ack-URL'] = hook.ackUrl;
+      if (delivery.ackUrl) {
+        headers['Posthook-Ack-URL'] = delivery.ackUrl;
       }
 
-      if (hook.nackUrl) {
-        headers['Posthook-Nack-URL'] = hook.nackUrl;
+      if (delivery.nackUrl) {
+        headers['Posthook-Nack-URL'] = delivery.nackUrl;
       }
 
       const response = await fetch(url, {
@@ -150,7 +152,7 @@ export class HttpForwarder {
 
       // Check if request was aborted
       if (error.name === 'AbortError') {
-        debugLog('Forward request - aborted', { hookId: hook.id });
+        debugLog('Forward request - aborted', { hookId: delivery.hookId });
         return {
           kind: 'aborted',
           error: 'Request aborted (server timeout)',
