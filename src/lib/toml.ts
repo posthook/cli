@@ -93,6 +93,28 @@ export function loadToml(filePath: string): ProjectConfig {
   return config;
 }
 
+/**
+ * Load a posthook.toml leniently — does not require a "project" field.
+ * Used by `init` to read existing files that may only contain sequences
+ * (e.g., shipped in a template before the user has run `init`).
+ * Returns null if the file can't be parsed at all.
+ */
+export function loadTomlLenient(filePath: string): Partial<ProjectConfig> | null {
+  try {
+    const content = fs.readFileSync(filePath, 'utf-8');
+    const parsed = parse(content) as Record<string, unknown>;
+    const config = parsed as unknown as Partial<ProjectConfig>;
+
+    if (config.sequences) {
+      validateSequences(config.sequences as SequenceToml[]);
+    }
+
+    return config;
+  } catch {
+    return null;
+  }
+}
+
 /** Validate sequences in the TOML config */
 export function validateSequences(sequences: SequenceToml[]): void {
   const names = new Set<string>();
